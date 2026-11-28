@@ -1,0 +1,10 @@
+node_modules
+dist
+dev-dist
+.DS_Store
+*.local
+.env*.local
+# секреты Supabase хранятся только локально
+supabase/.db-password
+supabase/.temp
+supabase/.branches
