@@ -44,7 +44,7 @@ export function Home() {
       <div className="content">
         <button className="btn btn-soft btn-wide" onClick={() => setAdding(true)}><Plus size={20} /> Добавить контейнер</button>
         {list.length === 0 ? (
-          <Empty title="Контейнеров пока нет" text="Добавьте первый контейнер — внутри можно будет завести заказы, и чек-лист соберётся сам." />
+          <Empty title="Контейнеров пока нет" />
         ) : (
           <SortableList className="stack" items={list} onReorder={reorderContainers} render={(c, h) => <ContainerCard s={s} c={c} handle={h} />} />
         )}

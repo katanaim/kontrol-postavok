@@ -27,7 +27,6 @@ export function ContainerSheet({ open, onClose, edit }: { open: boolean; onClose
         <span className="field-label">Название</span>
         <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Например, 123 контейнер" onKeyDown={(e) => e.key === 'Enter' && done()} />
       </label>
-      {!edit && <p className="hint">Транспортные данные можно заполнить позже, когда будет букинг.</p>}
     </Sheet>
   );
 }
@@ -66,8 +65,8 @@ export function OrderSheet({ open, onClose, containerId, edit }: { open: boolean
       const doneCount = plan.remove.filter((t) => t.done).length;
       remove = await ask({
         title: 'Убрать задачи из чек-листа?',
-        text: `После изменения параметров больше не нужны: ${plan.remove.map((t) => `«${t.title}»`).join(', ')}.` +
-          (doneCount ? ` Из них выполнено: ${doneCount}.` : '') + ' Они попадут в корзину вместе с историей — их можно будет вернуть.',
+        text: `Больше не нужны: ${plan.remove.map((t) => `«${t.title}»`).join(', ')}` +
+          (doneCount ? ` (выполнено: ${doneCount})` : '') + '. Их можно будет вернуть из корзины.',
         ok: 'Убрать', cancel: 'Оставить',
       });
     }
@@ -137,7 +136,6 @@ export function OrderSheet({ open, onClose, containerId, edit }: { open: boolean
           </div>
         </div>
       )}
-      {!edit && <p className="hint">Чек-лист соберётся автоматически по этим ответам. Параметры можно поменять позже.</p>}
     </Sheet>
   );
 }

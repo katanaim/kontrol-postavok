@@ -51,7 +51,6 @@ export function TransportScreen({ id }: { id: string }) {
           <MoneyRow icon={<Ship size={20} className="row-icon" />} label="Фрахт" value={t.freight} onChange={(m) => setTransport(id, 'freight', m)} />
           <MoneyRow icon={<TrainFront size={20} className="row-icon" />} label="ЖД-доставка" value={t.rail} onChange={(m) => setTransport(id, 'rail', m)} />
         </div>
-        <p className="hint">От ETA автоматически считаются сроки задач «Получить расчёт ТП» (−3 дня) и «Китаец прислал телекс?» (−2 дня).</p>
 
         <button className="card nav-card mt" aria-expanded={showHistory} onClick={() => setShowHistory((v) => !v)}>
           <History size={22} strokeWidth={1.75} className="nav-card-icon" />

@@ -387,3 +387,5 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .sync-synced { color: var(--green); }
 .sync-offline, .sync-error { color: var(--red); }
 .row-value { text-align: right; }
+.auth-form .auth-title { margin-bottom: 14px; }
+.row-action { color: var(--accent); font-weight: 500; }

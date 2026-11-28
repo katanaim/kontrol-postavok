@@ -30,10 +30,10 @@ export function ContainerScreen({ id }: { id: string }) {
           c.archived
             ? { label: 'Вернуть в работу', icon: <RotateCcw size={18} />, onClick: () => setArchived(c.id, false) }
             : { label: 'В архив', icon: <Archive size={18} />, onClick: async () => {
-                if (await ask({ title: 'Переместить в архив?', text: 'Контейнер исчезнет с главного экрана. Вернуть его можно из раздела «Архив».', ok: 'В архив' })) { setArchived(c.id, true); go('/'); }
+                if (await ask({ title: 'Переместить в архив?', text: 'Вернуть его можно в «Настройки → Архив».', ok: 'В архив' })) { setArchived(c.id, true); go('/'); }
               } },
           { label: 'Удалить', icon: <Trash2 size={18} />, danger: true, onClick: async () => {
-              if (await ask({ title: 'Удалить контейнер?', text: 'Контейнер со всеми заказами, задачами и заметками переместится в корзину. Его можно будет восстановить.', ok: 'Удалить', danger: true })) { deleteContainer(c.id); go('/'); }
+              if (await ask({ title: 'Удалить контейнер?', text: 'Его можно будет вернуть из корзины вместе со всеми заказами.', ok: 'Удалить', danger: true })) { deleteContainer(c.id); go('/'); }
             } },
         ]} />
       } />
@@ -50,7 +50,7 @@ export function ContainerScreen({ id }: { id: string }) {
           <div className="banner banner-done">
             <span>Все заказы завершены. Архивировать контейнер?</span>
             <button className="btn btn-quiet sm" onClick={async () => {
-              if (await ask({ title: 'Переместить в архив?', text: 'Вернуть контейнер можно из раздела «Архив».', ok: 'В архив' })) { setArchived(c.id, true); go('/'); }
+              if (await ask({ title: 'Переместить в архив?', text: 'Вернуть его можно в «Настройки → Архив».', ok: 'В архив' })) { setArchived(c.id, true); go('/'); }
             }}>В архив</button>
           </div>
         )}

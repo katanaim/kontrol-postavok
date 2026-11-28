@@ -86,16 +86,23 @@ export function DialogHost() {
 
 // ---------- Индикатор сохранения ----------
 
+let toastMsg = { text: '', at: 0 };
+const toastListeners = new Set<() => void>();
+/** Короткое подтверждение внизу экрана. */
+export function showToast(text: string) { toastMsg = { text, at: Date.now() }; toastListeners.forEach((l) => l()); }
+
 export function SavedToast() {
-  const at = useSavedAt();
-  const [show, setShow] = useState(false);
+  const savedAt = useSavedAt();
+  const custom = useSyncExternalStore((l) => { toastListeners.add(l); return () => { toastListeners.delete(l); }; }, () => toastMsg);
+  const [view, setView] = useState({ text: 'Сохранено', on: false, at: 0 });
+  useEffect(() => { if (savedAt) setView({ text: 'Сохранено', on: true, at: savedAt }); }, [savedAt]);
+  useEffect(() => { if (custom.at) setView({ text: custom.text, on: true, at: custom.at }); }, [custom]);
   useEffect(() => {
-    if (!at) return;
-    setShow(true);
-    const t = setTimeout(() => setShow(false), 1400);
+    if (!view.on) return;
+    const t = setTimeout(() => setView((v) => ({ ...v, on: false })), 1400);
     return () => clearTimeout(t);
-  }, [at]);
-  return <div className={'saved-toast' + (show ? ' is-on' : '')} aria-live="polite"><Check size={14} strokeWidth={2.5} /> Сохранено</div>;
+  }, [view.at, view.on]);
+  return <div className={'saved-toast' + (view.on ? ' is-on' : '')} aria-live="polite"><Check size={14} strokeWidth={2.5} /> {view.text}</div>;
 }
 
 // ---------- Поля ----------

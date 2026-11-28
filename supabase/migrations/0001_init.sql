@@ -87,7 +87,7 @@ select cron.schedule(
   '0 2 * * *',
   $job$
     insert into public.app_backups (user_id, reason, data)
-      select user_id, 'Ежедневная копия на сервере', data from public.app_state;
+      select user_id, 'Ежедневная копия', data from public.app_state;
     delete from public.app_backups where created_at < now() - interval '30 days';
   $job$
 );

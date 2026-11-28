@@ -79,7 +79,7 @@ export function TasksScreen() {
           <button className={'segment seg-today' + (filter === 'today' ? ' is-on' : '')} onClick={() => pick('today')}>Сегодня ({todayList.length})</button>
         </div>
         {!showOver && !showToday && (
-          <Empty title={filter === 'all' ? 'На сегодня всё' : 'Здесь пусто'} text="Здесь появляются только просроченные задачи и задачи со сроком на сегодня." />
+          <Empty title={filter === 'all' ? 'На сегодня всё' : 'Здесь пусто'} />
         )}
         {showOver && (
           <section className="section">

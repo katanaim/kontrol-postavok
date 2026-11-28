@@ -31,8 +31,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
         {mode === 'checking' && <p className="auth-sub">Подключаемся…</p>}
         {mode === 'offline' && (
           <>
-            <h1 className="auth-title">Нет связи с сервером</h1>
-            <p className="auth-sub">Для первого входа на этом устройстве нужен интернет.</p>
+            <h1 className="auth-title">Нет интернета</h1>
+            <p className="auth-sub">Подключитесь к интернету, чтобы войти.</p>
             <button className="btn btn-primary btn-wide" onClick={() => setMode('checking')}>Повторить</button>
           </>
         )}
@@ -70,11 +70,6 @@ function PasswordForm({ setup, onDone }: { setup: boolean; onDone: () => void })
   return (
     <form className="auth-form" onSubmit={submit}>
       <h1 className="auth-title">{setup ? 'Придумайте пароль' : 'Контроль поставок'}</h1>
-      <p className="auth-sub">
-        {setup
-          ? 'Он защищает данные, если кто-то найдёт адрес сайта. На каждом устройстве его нужно ввести один раз.'
-          : 'Введите пароль. На этом устройстве он больше не понадобится.'}
-      </p>
       {/* Подсказка менеджеру паролей, под каким именем сохранить пароль */}
       <input type="text" name="username" autoComplete="username" value="kontrol-postavok" readOnly hidden />
       <div className="pw-field">
@@ -92,7 +87,6 @@ function PasswordForm({ setup, onDone }: { setup: boolean; onDone: () => void })
       <button className="btn btn-primary btn-wide" type="submit" disabled={busy || !pw}>
         {busy ? 'Секунду…' : setup ? 'Сохранить и войти' : 'Войти'}
       </button>
-      {setup && <p className="auth-hint">Сохраните пароль в заметках или менеджере паролей. Если забудете — его можно сбросить в панели Supabase.</p>}
     </form>
   );
 }

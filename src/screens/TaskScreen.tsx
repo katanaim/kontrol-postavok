@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
-import { CalendarDays, Layers, Trash2, Check, RotateCcw, Info } from 'lucide-react';
+import { CalendarDays, Layers, Trash2, Check, RotateCcw, Info, Truck, ChevronRight } from 'lucide-react';
 import { useStore, dueOf, isOverdue, setTaskDue, moveTask, renameTask, deleteTask, restoreEtaRule } from '../store';
 import { STAGES, TEMPLATE, type StageId } from '../template';
 import { TopBar, Empty, DateField, ask } from '../ui/kit';
 import { Menu } from '../ui/Menu';
 import { Comments } from '../ui/Comments';
 import { toggleWithFlow } from './flows';
-import { fmtDateTime } from '../dates';
-import { back } from '../router';
+import { fmtDate, fmtDateTime } from '../dates';
+import { back, go } from '../router';
 
 export function TaskScreen({ id }: { id: string }) {
   const s = useStore();
@@ -26,7 +26,7 @@ export function TaskScreen({ id }: { id: string }) {
     <div className="screen">
       <TopBar backTo={`/o/${o.id}`} title="Задача" right={t.kind === 'custom' ? (
         <Menu items={[{ label: 'Удалить задачу', icon: <Trash2 size={18} />, danger: true, onClick: async () => {
-          if (await ask({ title: 'Удалить задачу?', text: 'Задача переместится в корзину вместе с комментариями.', ok: 'Удалить', danger: true })) { deleteTask(t.id); back(`/o/${o.id}`); }
+          if (await ask({ title: 'Удалить задачу?', text: 'Её можно будет вернуть из корзины.', ok: 'Удалить', danger: true })) { deleteTask(t.id); back(`/o/${o.id}`); }
         } }]} />
       ) : undefined} />
       <div className="content">
@@ -47,6 +47,19 @@ export function TaskScreen({ id }: { id: string }) {
 
         {t.note && <p className="note"><Info size={18} />{t.note}</p>}
 
+        {(t.key === 'book' || t.key === 'load_date') && (
+          <button className="card nav-card mt" onClick={() => go(`/c/${c.id}/transport`)}>
+            <Truck size={24} strokeWidth={1.75} className="nav-card-icon" />
+            <span className="nav-card-text">
+              <b>Транспортные данные</b>
+              <span>{c.transport.eta || c.transport.etd || c.transport.loadDate
+                ? [c.transport.etd && `ETD ${fmtDate(c.transport.etd)}`, c.transport.eta && `ETA ${fmtDate(c.transport.eta)}`, c.transport.loadDate && `загрузка ${fmtDate(c.transport.loadDate)}`].filter(Boolean).join('   ')
+                : 'Пока не заполнены'}</span>
+            </span>
+            <ChevronRight size={20} className="chev" />
+          </button>
+        )}
+
         <div className="group mt">
           <label className={'group-row' + (over ? ' tone-overdue' : '')}>
             <CalendarDays size={20} className="row-icon" /><span className="row-label">Срок</span>
@@ -55,8 +68,8 @@ export function TaskScreen({ id }: { id: string }) {
           {etaRule && (
             <div className="group-row group-row-note">
               {t.etaOffset != null
-                ? <span className="muted">Считается автоматически: ETA контейнера − {-tpl!.etaOffset!} дн.</span>
-                : <><span className="muted">Срок задан вручную.</span><button className="text-btn" onClick={() => restoreEtaRule(t.id)}>Считать от ETA</button></>}
+                ? <span className="muted">Срок: ETA − {-tpl!.etaOffset!} дн.</span>
+                : <><span className="muted">Срок задан вручную</span><button className="text-btn" onClick={() => restoreEtaRule(t.id)}>Считать от ETA</button></>}
             </div>
           )}
           <label className="group-row">
@@ -66,7 +79,6 @@ export function TaskScreen({ id }: { id: string }) {
             </select>
           </label>
         </div>
-        {!due && t.etaOffset == null && <p className="hint">Без срока задача не попадает в центр задач и не присылает напоминаний.</p>}
 
         <Comments type="task" id={t.id} title="Комментарии" placeholder="Добавить комментарий…" />
 

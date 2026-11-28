@@ -40,7 +40,7 @@ export const TEMPLATE: TemplateTask[] = [
   { key: 'chz_emit', title: 'Эмитировать коды', stage: 'prep', when: chz },
   { key: 'confirm_ready', title: 'Подтвердить ещё раз дату готовности', stage: 'prep' },
 
-  { key: 'book', title: 'Забукировать судно', stage: 'ship', note: () => 'После выполнения заполните транспортные данные контейнера: ETD, ETA, дату загрузки, фрахт и ЖД.' },
+  { key: 'book', title: 'Забукировать судно', stage: 'ship', note: () => 'После букинга заполните транспортные данные.' },
   { key: 'load_date', title: 'Указать дату загрузки контейнера', stage: 'ship' },
   { key: 'photo_req', title: 'Запросить фотоотчёт по готовности', stage: 'ship' },
   { key: 'photo_check', title: 'Проверить фотоотчёт', stage: 'ship' },

@@ -64,7 +64,7 @@ function persist(silent = false) {
     localStorage.setItem(KEY, JSON.stringify(state));
     if (!silent) { savedAt = Date.now(); savedListeners.forEach((l) => l()); }
   } catch (e) {
-    alert('Не удалось сохранить данные на устройстве: ' + (e as Error).message);
+    alert('Не удалось сохранить изменения: на устройстве закончилось место.');
   }
 }
 

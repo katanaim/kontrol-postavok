@@ -22,7 +22,7 @@ export function authErrorText(e: unknown): string {
   if (err?.code === 'invalid_credentials' || /invalid login credentials/i.test(msg)) return 'Неверный пароль';
   if (err?.status === 429 || err?.code === 'over_request_rate_limit') return 'Слишком много попыток. Подождите пару минут.';
   if (err?.code === 'weak_password') return 'Пароль слишком простой — нужно не меньше 8 символов.';
-  if (err?.name === 'AuthRetryableFetchError' || /fetch|network|load failed/i.test(msg)) return 'Нет связи с сервером. Проверьте интернет.';
+  if (err?.name === 'AuthRetryableFetchError' || /fetch|network|load failed/i.test(msg)) return 'Нет интернета. Проверьте подключение.';
   return msg || 'Что-то пошло не так. Попробуйте ещё раз.';
 }
 

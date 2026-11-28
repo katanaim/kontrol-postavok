@@ -14,7 +14,7 @@ import { go } from '../router';
 export function taskSub(t: Task, s: State) {
   if (t.done && t.doneAt) return { text: `Сделано ${fmtDateTime(t.doneAt)}`, tone: 'done' };
   const d = dueOf(t, s);
-  if (t.etaOffset != null && !d) return { text: `ETA − ${-t.etaOffset} дн. · ждём ETA`, tone: 'muted' };
+  if (t.etaOffset != null && !d) return { text: 'Ждём ETA', tone: 'muted' };
   if (!d) return null;
   if (d < today()) return { text: `Просрочено · до ${fmtDate(d)}`, tone: 'overdue' };
   if (d === today()) return { text: 'Сегодня', tone: 'today' };
@@ -57,7 +57,7 @@ export function OrderScreen({ id }: { id: string }) {
                 if (await ask({ title: 'Завершить заказ?', text: cur?.kind === 'task' ? 'В заказе остались невыполненные задачи.' : undefined, ok: 'Завершить' })) setOrderStatus(o.id, 'done');
               } },
           { label: 'Удалить заказ', icon: <Trash2 size={18} />, danger: true, onClick: async () => {
-              if (await ask({ title: 'Удалить заказ?', text: 'Заказ со всеми задачами и заметками переместится в корзину.', ok: 'Удалить', danger: true })) { deleteOrder(o.id); go(`/c/${c.id}`); }
+              if (await ask({ title: 'Удалить заказ?', text: 'Его можно будет вернуть из корзины.', ok: 'Удалить', danger: true })) { deleteOrder(o.id); go(`/c/${c.id}`); }
             } },
         ]} />
       } />
