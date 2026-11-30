@@ -130,7 +130,12 @@ export function DateField({ value, onChange, placeholder = 'Не указана'
   return (
     <span className="date-field">
       <span className={value ? '' : 'muted'}>{value ? fmtDate(value) : placeholder}</span>
-      <input ref={ref} type="date" value={value ?? ''} onChange={(e) => onChange(e.target.value || null)} aria-label={placeholder} />
+      <input ref={ref} type="date" value={value ?? ''} onChange={(e) => onChange(e.target.value || null)} aria-label={placeholder}
+        onClick={(e) => {
+          // В браузерах на компьютере и iPad клик по полю даты сам календарь не открывает.
+          const el = e.currentTarget as HTMLInputElement & { showPicker?: () => void };
+          try { el.showPicker?.(); } catch { /* уже открыт или не поддерживается */ }
+        }} />
       {clearable && value && (
         <button type="button" className="clear-btn" aria-label="Очистить дату" onClick={(e) => { e.preventDefault(); e.stopPropagation(); onChange(null); }}><X size={14} /></button>
       )}

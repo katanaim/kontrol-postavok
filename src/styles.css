@@ -263,7 +263,7 @@ button.group-row:hover { background: #FAFBFD; }
 .inline-select, .cur-select { border: 0; background: transparent; font-size: 15px; font-weight: 500; color: var(--navy); text-align: right; max-width: 55%; padding: 8px 0; }
 .cur-select { flex: none; padding: 6px 8px; border-radius: 8px; background: var(--bg); font-size: 14px; }
 
-.date-field { position: relative; display: inline-flex; align-items: center; gap: 4px; font-size: 16px; font-weight: 500; }
+.date-field { position: relative; display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 120px; min-height: 40px; font-size: 16px; font-weight: 500; cursor: pointer; }
 .date-field > span:first-child { padding: 8px 0; }
 .date-field .muted { font-weight: 400; }
 .date-field input[type=date] { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
