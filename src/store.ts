@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { produce, type Draft } from 'immer';
 import { TEMPLATE, templateFor, templateIndex, stageIndex, type Flags, type StageId, type TemplateTask } from './template';
 import { addDays, today } from './dates';
+import { defaultColorFor, COLORS, DEFAULT_REMIND_TIME, type ColorKey } from './colors';
 import { KEYS, readKey, writeKey, removeKey, onExternalChange, onPersistError, persistMode } from './persist';
 
 export type Currency = 'USD' | 'RUB' | 'CNY' | 'EUR';
@@ -11,6 +12,7 @@ export type Transport = { etd: string | null; eta: string | null; loadDate: stri
 export type Container = {
   id: string; number: string; name: string; createdAt: number; pos: number;
   archived: boolean; deletedAt: number | null; transport: Transport;
+  color?: ColorKey | null; // нет — цвет по умолчанию (defaultColorFor)
 };
 
 export type Order = {
@@ -18,6 +20,7 @@ export type Order = {
   novelties: boolean; chz: boolean; atk: boolean;
   placedAt: string | null; readyAt: string | null;
   amount: number | null; discount: boolean; advance: number | null; deposit: number | null;
+  balance?: number | null; balanceDate?: string | null; // сумма и плановая дата оплаты баланса
   status: 'active' | 'done'; doneAt: number | null; createdAt: number; pos: number; deletedAt: number | null;
 };
 
@@ -28,6 +31,8 @@ export type Task = {
   due: string | null; etaOffset: number | null; note: string;
   done: boolean; doneAt: number | null; history: TaskChange[];
   createdAt: number; deletedAt: number | null;
+  time?: string | null;    // 'HH:MM' — время напоминания; нет — DEFAULT_REMIND_TIME
+  color?: ColorKey | null; // нет — цвет контейнера
 };
 
 export type Comment = { id: string; targetType: 'container' | 'order' | 'task'; targetId: string; text: string; createdAt: number; editedAt: number | null; deletedAt?: number | null };
@@ -222,7 +227,9 @@ export function addContainer(number: string, name: string) {
   const id = uid();
   set((d) => {
     const pos = Math.max(0, ...d.containers.map((c) => c.pos)) + 1;
-    d.containers.push({ id, number, name, createdAt: Date.now(), pos, archived: false, deletedAt: null, transport: emptyTransport() });
+    const used = new Set(d.containers.filter((c) => !c.deletedAt && !c.archived).map((c) => containerColor(c as Container)));
+    const color = COLORS.find((c) => !used.has(c.key))?.key ?? COLORS[d.containers.length % COLORS.length].key;
+    d.containers.push({ id, number, name, createdAt: Date.now(), pos, archived: false, deletedAt: null, transport: emptyTransport(), color });
   });
   return id;
 }
@@ -277,6 +284,7 @@ export function addOrder(containerId: string, input: OrderInput, comment: string
     d.orders.push({ ...input, atk: input.chz && input.atk, id, containerId, status: 'active', doneAt: null, createdAt: Date.now(), pos, deletedAt: null });
     const f = flagsOf(input);
     templateFor(f).forEach((t, i) => d.tasks.push(taskFromTemplate(id, t, f, i)));
+    if (input.balanceDate) syncBalanceTask(d, id, input.balanceDate);
     if (comment.trim()) d.comments.push({ id: uid(), targetType: 'order', targetId: id, text: comment.trim(), createdAt: Date.now(), editedAt: null });
   });
   return id;
@@ -372,7 +380,9 @@ export function updateOrder(id: string, input: OrderInput, removeTasks: boolean)
   reopenNotice = null;
   set((d) => {
     const o = d.orders.find((x) => x.id === id)!;
+    const prevBalanceDate = o.balanceDate ?? null;
     Object.assign(o, input, { atk: input.chz && input.atk });
+    if ((o.balanceDate ?? null) !== prevBalanceDate) syncBalanceTask(d, id, o.balanceDate ?? null);
     const f = flagsOf(o);
     const live = d.tasks.filter((t) => t.orderId === id && !t.deletedAt);
     const want = new Set(templateFor(f).map((t) => t.key));
@@ -443,7 +453,46 @@ export function setTaskDue(id: string, due: string | null) {
     const t = d.tasks.find((x) => x.id === id)!;
     t.due = due; t.etaOffset = null;
     d.notified[`task:${id}`] = ''; // старое напоминание отменено, новое — по новой дате
+    if (t.key === 'balance') { const o = d.orders.find((x) => x.id === t.orderId); if (o) o.balanceDate = due; }
   });
+}
+
+/** Дата оплаты баланса в заказе = срок задачи «Оплатили ли баланс?» (одно значение в двух местах). */
+function syncBalanceTask(d: Draft<State>, orderId: string, date: string | null) {
+  const t = d.tasks.find((x) => x.orderId === orderId && x.key === 'balance' && !x.deletedAt);
+  if (!t) return;
+  t.due = date; t.etaOffset = null;
+  d.notified[`task:${t.id}`] = '';
+}
+
+export function setTaskTime(id: string, time: string | null) {
+  set((d) => {
+    const t = d.tasks.find((x) => x.id === id)!;
+    t.time = time || null;
+    d.notified[`task:${id}`] = ''; // напомнить в новое время
+  });
+}
+
+export function setTaskColor(id: string, color: ColorKey | null) {
+  set((d) => { d.tasks.find((x) => x.id === id)!.color = color; });
+}
+
+export function setContainerColor(id: string, color: ColorKey) {
+  set((d) => { d.containers.find((x) => x.id === id)!.color = color; });
+}
+
+/** Время напоминания задачи. */
+export const remindTimeOf = (t: Task) => t.time || DEFAULT_REMIND_TIME;
+
+/** Цвет контейнера (с цветом по умолчанию для старых данных). */
+export const containerColor = (c: Container): ColorKey => c.color ?? defaultColorFor(c.id);
+
+/** Цвет задачи: свой или цвет её контейнера. */
+export function taskColor(s: State, t: Task): ColorKey {
+  if (t.color) return t.color;
+  const o = s.orders.find((x) => x.id === t.orderId);
+  const c = o && s.containers.find((x) => x.id === o.containerId);
+  return c ? containerColor(c) : COLORS[0].key;
 }
 
 export function restoreEtaRule(id: string) {
