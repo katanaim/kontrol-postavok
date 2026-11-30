@@ -23,7 +23,7 @@ export function TransportScreen({ id }: { id: string }) {
   const s = useStore();
   const c = s.containers.find((x) => x.id === id);
   const [showHistory, setShowHistory] = useState(false);
-  if (!c) return <div className="screen"><TopBar backTo="/" /><Empty title="Контейнер не найден" /></div>;
+  if (!c || c.deletedAt) return <div className="screen"><TopBar backTo="/" /><Empty title="Контейнер не найден" text="Возможно, он в корзине." /></div>;
   const t = c.transport;
   const hist = s.transportHistory.filter((h) => h.containerId === id).sort((a, b) => b.at - a.at);
   const fmtVal = (v: string) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? v.split('-').reverse().join('.') : v);
@@ -36,15 +36,15 @@ export function TransportScreen({ id }: { id: string }) {
         <div className="group">
           <label className="group-row">
             <Ship size={20} className="row-icon" /><span className="row-label">ETD</span>
-            <DateField value={t.etd} onChange={(v) => setTransport(id, 'etd', v)} placeholder="—" />
+            <DateField value={t.etd} onChange={(v) => setTransport(id, 'etd', v)} placeholder="Указать" label="ETD" />
           </label>
           <label className="group-row">
             <Anchor size={20} className="row-icon" /><span className="row-label">ETA</span>
-            <DateField value={t.eta} onChange={(v) => setTransport(id, 'eta', v)} placeholder="—" />
+            <DateField value={t.eta} onChange={(v) => setTransport(id, 'eta', v)} placeholder="Указать" label="ETA" />
           </label>
           <label className="group-row">
             <CalendarDays size={20} className="row-icon" /><span className="row-label">Дата загрузки</span>
-            <DateField value={t.loadDate} onChange={(v) => setTransport(id, 'loadDate', v)} placeholder="—" />
+            <DateField value={t.loadDate} onChange={(v) => setTransport(id, 'loadDate', v)} placeholder="Указать" label="Дата загрузки" />
           </label>
         </div>
         <div className="group">

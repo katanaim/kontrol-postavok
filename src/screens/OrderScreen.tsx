@@ -1,50 +1,125 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Plus, ChevronDown, Pencil, Trash2, CheckCheck, RotateCcw, CalendarDays } from 'lucide-react';
-import { useStore, orderTasks, currentOf, isOverdue, isToday, dueOf, reorderStage, deleteOrder, setOrderStatus, type Task, type State } from '../store';
-import { STAGES } from '../template';
+import { useStore, orderTasks, currentOf, isOverdue, dueOf, moveTask, reorderStage, deleteOrder, setOrderStatus, type Task, type State } from '../store';
+import { STAGES, type StageId } from '../template';
 import { TopBar, Empty, Check1, ask } from '../ui/kit';
 import { Menu } from '../ui/Menu';
-import { SortableList } from '../ui/Sortable';
+import { SortableBoard, BoardList, DropHeader, useDropTarget, type BoardMove } from '../ui/Sortable';
 import { Comments } from '../ui/Comments';
+import { useToday } from '../ui/useToday';
 import { OrderSheet, TaskSheet } from './forms';
 import { toggleWithFlow, offerFinish } from './flows';
 import { fmtDate, fmtDateTime, fmtMoney, today } from '../dates';
-import { go } from '../router';
+import { go, replaceHash } from '../router';
 
 export function taskSub(t: Task, s: State) {
   if (t.done && t.doneAt) return { text: `Сделано ${fmtDateTime(t.doneAt)}`, tone: 'done' };
   const d = dueOf(t, s);
   if (t.etaOffset != null && !d) return { text: 'Ждём ETA', tone: 'muted' };
-  if (!d) return null;
+  if (!d) return t.kind === 'custom' && !t.done ? { text: 'Без срока', tone: 'muted' } : null;
   if (d < today()) return { text: `Просрочено · до ${fmtDate(d)}`, tone: 'overdue' };
   if (d === today()) return { text: 'Сегодня', tone: 'today' };
   return { text: `До ${fmtDate(d)}`, tone: 'muted' };
 }
 
-export function OrderScreen({ id }: { id: string }) {
+/** Перенос задачи перетаскиванием: в другой этап (если нужно) и на новое место в нём. */
+export function applyBoardMove(m: BoardMove) {
+  if (m.from !== m.to) moveTask(m.id, m.to as StageId);
+  reorderStage(m.ids);
+}
+
+// Задачи, подсказку которых важно видеть прямо в чек-листе (что приложить к пакету документов).
+const NOTE_IN_LIST = new Set(['docs_pack', 'codes_export']);
+
+// Какие этапы раскрыты — запоминаем для каждого заказа до закрытия приложения.
+const openMemory = new Map<string, string[]>();
+
+function initialOpen(s: State, orderId: string, focus?: string) {
+  const saved = openMemory.get(orderId);
+  const set = new Set<string>(saved ?? []);
+  if (!saved) {
+    // По умолчанию раскрыт этап с текущей задачей и этапы с просрочкой.
+    const o = s.orders.find((x) => x.id === orderId);
+    const cur = o ? currentOf(s, o) : null;
+    if (cur?.kind === 'task') set.add(cur.task.stage);
+    orderTasks(s, orderId).filter((t) => isOverdue(t, s)).forEach((t) => set.add(t.stage));
+    if (!set.size) set.add('start');
+  }
+  const ft = focus ? s.tasks.find((t) => t.id === focus && t.orderId === orderId && !t.deletedAt) : null;
+  if (ft) set.add(ft.stage);
+  return set;
+}
+
+export function OrderScreen({ id, focus }: { id: string; focus?: string }) {
   const s = useStore();
+  useToday();
   const o = s.orders.find((x) => x.id === id);
+  const c = o ? s.containers.find((x) => x.id === o.containerId) : undefined;
   const [edit, setEdit] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [open, setOpen] = useState<Set<string>>(() => initialOpen(s, id, focus));
+  const [flash, setFlash] = useState<string | null>(focus ?? null);
+  const listRef = useRef<HTMLDivElement>(null);
   const tasks = o ? orderTasks(s, o.id) : [];
   const cur = o ? currentOf(s, o) : null;
 
-  // По умолчанию раскрыт этап с текущей задачей и этапы с просрочкой.
-  const initial = useMemo(() => {
-    const set = new Set<string>();
-    if (cur?.kind === 'task') set.add(cur.task.stage);
-    tasks.filter((t) => isOverdue(t, s)).forEach((t) => set.add(t.stage));
-    if (!set.size) set.add('start');
-    return set;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
-  const [open, setOpen] = useState<Set<string>>(initial);
+  useEffect(() => { openMemory.set(id, [...open]); }, [id, open]);
 
-  if (!o || o.deletedAt) return <div className="screen"><TopBar backTo="/" /><Empty title="Заказ не найден" text="Возможно, он в корзине." /></div>;
-  const c = s.containers.find((x) => x.id === o.containerId)!;
+  // Новая задача (добавлена или возвращена) — раскрываем её этап, чтобы её было видно.
+  const known = useRef<Set<string> | null>(null);
+  const idsKey = tasks.map((t) => t.id).join();
+  useEffect(() => {
+    const ids = new Set(tasks.map((t) => t.id));
+    if (known.current) {
+      const added = tasks.filter((t) => !known.current!.has(t.id)).map((t) => t.stage);
+      if (added.length) setOpen((p) => (added.every((st) => p.has(st)) ? p : new Set([...p, ...added])));
+    }
+    known.current = ids;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idsKey]);
+
+  // Переход из центра задач: показать нужную задачу и коротко её подсветить.
+  useEffect(() => {
+    if (!focus) return;
+    replaceHash(`/o/${id}`); // «Назад» сюда — без повторной подсветки, с прежней прокруткой
+    const raf = requestAnimationFrame(() => {
+      const el = listRef.current?.querySelector(`[data-task-id="${focus}"]`) as HTMLElement | null;
+      el?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    });
+    const t = setTimeout(() => setFlash(null), 2400);
+    return () => { cancelAnimationFrame(raf); clearTimeout(t); };
+  }, [focus, id]);
+
+  if (!o || o.deletedAt || !c || c.deletedAt) return <div className="screen"><TopBar backTo="/" /><Empty title="Заказ не найден" text="Возможно, он в корзине." /></div>;
+
   const toggleStage = (sid: string) => setOpen((p) => { const n = new Set(p); n.has(sid) ? n.delete(sid) : n.add(sid); return n; });
   const pill = o.status === 'done' ? ['Завершено', 'pill-done'] : cur?.kind === 'allDone' ? ['Все выполнено', 'pill-done'] : ['В работе', 'pill-active'];
   const yesNo = (v: boolean) => (v ? 'Да' : 'Нет');
+  const stages = STAGES.map((st) => ({ st, list: tasks.filter((t) => t.stage === st.id) })).filter((x) => x.list.length);
+
+  const onMove = (m: BoardMove) => {
+    applyBoardMove(m);
+    if (m.from !== m.to) setOpen((p) => new Set([...p, m.to])); // этап, куда перенесли, раскрываем
+  };
+
+  const row = (t: Task, h: ReactNode) => {
+    const sub = taskSub(t, s);
+    const over = isOverdue(t, s);
+    const note = !t.done && t.key && NOTE_IN_LIST.has(t.key) && t.note ? t.note : null;
+    return (
+      <div className={'task-row' + (t.done ? ' is-done' : '') + (flash === t.id ? ' is-focus' : '')} role="link" tabIndex={0} data-task-id={t.id}
+        onClick={() => go(`/t/${t.id}`)}
+        onKeyDown={(e) => { if (e.target === e.currentTarget && e.key === 'Enter') go(`/t/${t.id}`); }}>
+        <Check1 done={t.done} overdue={over} label={t.done ? 'Вернуть в работу' : 'Отметить сделанным'} onClick={() => toggleWithFlow(t.id)} />
+        <span className="task-text">
+          <span className="task-title">{t.title}</span>
+          {sub && <span className={'task-sub tone-' + sub.tone}>{sub.text}</span>}
+          {note && <span className="task-note">{note}</span>}
+        </span>
+        {h}
+      </div>
+    );
+  };
 
   return (
     <div className="screen">
@@ -77,41 +152,12 @@ export function OrderScreen({ id }: { id: string }) {
           </div>
         )}
 
-        <div className="stages">
-          {STAGES.map((st) => {
-            const list = tasks.filter((t) => t.stage === st.id);
-            if (!list.length) return null;
-            const isOpen = open.has(st.id);
-            const hasOver = list.some((t) => isOverdue(t, s));
-            const allOk = list.every((t) => t.done);
-            return (
-              <section key={st.id} className={'stage' + (isOpen ? ' is-open' : '')}>
-                <button className="stage-head" aria-expanded={isOpen} onClick={() => toggleStage(st.id)}>
-                  <span className="stage-title">{st.title}</span>
-                  {hasOver && <i className="stage-flag" aria-label="Есть просроченные" />}
-                  {allOk && !hasOver && <span className="stage-ok">Готово</span>}
-                  <ChevronDown size={20} className="stage-chev" />
-                </button>
-                {isOpen && (
-                  <SortableList className="task-list" items={list} onReorder={reorderStage} render={(t, h) => {
-                    const sub = taskSub(t, s);
-                    const over = isOverdue(t, s);
-                    return (
-                      <div className={'task-row' + (t.done ? ' is-done' : '')} role="link" tabIndex={0}
-                        onClick={() => go(`/t/${t.id}`)} onKeyDown={(e) => e.key === 'Enter' && go(`/t/${t.id}`)}>
-                        <Check1 done={t.done} overdue={over} label={t.done ? 'Вернуть в работу' : 'Отметить сделанным'} onClick={() => toggleWithFlow(t.id)} />
-                        <span className="task-text">
-                          <span className="task-title">{t.title}</span>
-                          {sub && <span className={'task-sub tone-' + sub.tone}>{sub.text}</span>}
-                        </span>
-                        {h}
-                      </div>
-                    );
-                  }} />
-                )}
-              </section>
-            );
-          })}
+        <div className="stages" ref={listRef}>
+          <SortableBoard groups={stages.map(({ st, list }) => ({ id: st.id, ids: list.map((t) => t.id), open: open.has(st.id) }))} onMove={onMove}>
+            {stages.map(({ st, list }) => (
+              <Stage key={st.id} id={st.id} title={st.title} list={list} s={s} isOpen={open.has(st.id)} onToggle={() => toggleStage(st.id)} row={row} />
+            ))}
+          </SortableBoard>
         </div>
         {o.status === 'active' && <button className="btn btn-soft btn-wide mt" onClick={() => setAdding(true)}><Plus size={20} /> Добавить задачу</button>}
 
@@ -137,5 +183,26 @@ export function OrderScreen({ id }: { id: string }) {
       <OrderSheet open={edit} onClose={() => setEdit(false)} containerId={c.id} edit={o} />
       <TaskSheet open={adding} onClose={() => setAdding(false)} orderId={o.id} />
     </div>
+  );
+}
+
+function Stage({ id, title, list, s, isOpen, onToggle, row }: {
+  id: string; title: string; list: Task[]; s: State; isOpen: boolean; onToggle: () => void; row: (t: Task, h: ReactNode) => ReactNode;
+}) {
+  const drop = useDropTarget(id);
+  const hasOver = list.some((t) => isOverdue(t, s));
+  const allOk = list.every((t) => t.done);
+  return (
+    <section className={'stage' + (isOpen ? ' is-open' : '') + (drop ? ' is-drop' : '')}>
+      <DropHeader group={id}>
+        <button className="stage-head" aria-expanded={isOpen} onClick={onToggle}>
+          <span className="stage-title">{title}</span>
+          {hasOver && <i className="stage-flag" aria-label="Есть просроченные" />}
+          {allOk && !hasOver && <span className="stage-ok">Готово</span>}
+          <ChevronDown size={20} className="stage-chev" />
+        </button>
+      </DropHeader>
+      {isOpen && <BoardList className="task-list" group={id} items={list} render={row} />}
+    </section>
   );
 }

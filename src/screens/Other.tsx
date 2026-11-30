@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Archive, Trash2, ChevronRight, Bell, DatabaseBackup, Cloud, RotateCcw, KeyRound, LogOut } from 'lucide-react';
-import { useStore, trashItems, restoreItem, purgeItem, listBackups, restoreData, wipeLocal, type TrashItem, type State } from '../store';
+import { useStore, getState, trashItems, restoreItem, purgeItem, listBackups, restoreData, type TrashItem, type State } from '../store';
 import { TopBar, Empty, Sheet, ask, showToast } from '../ui/kit';
-import { supabase, changePassword, authErrorText } from '../cloud';
-import { useSyncStatus, syncNow, hasUnsynced, forgetBase, listServerBackups, loadServerBackup, type ServerBackup } from '../sync';
+import { changePassword, authErrorText } from '../cloud';
+import {
+  useSyncStatus, syncNow, waitForSync, hasUnsynced, logout, listServerBackups, queuedBackups, combineBackups, type ServerBackup,
+} from '../sync';
 import { ContainerCard } from './Home';
 import { notifyPermission, requestNotify, runReminders } from '../notify';
-import { fmtDateTime } from '../dates';
+import { fmtDateTime, today } from '../dates';
 import { go } from '../router';
 
 export function SettingsScreen() {
@@ -21,8 +23,9 @@ export function SettingsScreen() {
     : sync.kind === 'offline' ? 'Нет интернета — сохранится позже'
     : sync.kind === 'error' ? 'Не сохранилось — нажмите'
     : '…';
-  const logout = async () => {
+  const onLogout = async () => {
     await syncNow();
+    await waitForSync();
     const ok = await ask({
       title: 'Выйти на этом устройстве?',
       text: hasUnsynced()
@@ -30,10 +33,8 @@ export function SettingsScreen() {
         : 'Чтобы вернуться, понадобится пароль.',
       ok: 'Выйти', danger: true,
     });
-    if (!ok) return;
-    await supabase.auth.signOut({ scope: 'local' });
-    forgetBase();
-    wipeLocal();
+    if (ok !== true) return;
+    await logout();
     location.hash = '/';
   };
 
@@ -64,7 +65,7 @@ export function SettingsScreen() {
               ) : (
                 <div className="group-row">
                   <Bell size={20} className="row-icon" /><span className="row-label">Уведомления</span>
-                  <span className="row-value">{perm === 'granted' ? 'Включены' : 'Выключены в настройках браузера'}</span>
+                  <span className="row-value">{perm === 'granted' ? 'Включены' : 'Выключены'}</span>
                 </div>
               )}
             </div>
@@ -81,7 +82,7 @@ export function SettingsScreen() {
             <button className="group-row" onClick={() => setPwOpen(true)}>
               <KeyRound size={20} className="row-icon" /><span className="row-label">Сменить пароль</span><ChevronRight size={18} className="chev" />
             </button>
-            <button className="group-row" onClick={logout}>
+            <button className="group-row" onClick={onLogout}>
               <LogOut size={20} className="row-icon" /><span className="row-label">Выйти на этом устройстве</span>
             </button>
           </div>
@@ -136,14 +137,19 @@ export function ArchiveScreen() {
   );
 }
 
+const PURGE_TEXT: Record<string, string> = {
+  container: 'Удалятся контейнер, все его заказы, задачи, комментарии, заметки, транспортные данные и история. Вернуть будет нельзя.',
+  order: 'Удалятся заказ, его задачи и комментарии. Вернуть будет нельзя.',
+  task: 'Удалятся задача и её комментарии. Вернуть будет нельзя.',
+  comment: 'Удалится комментарий. Вернуть будет нельзя.',
+};
+
 export function TrashScreen() {
   const s = useStore();
   const items = trashItems(s);
   const purge = async (it: TrashItem) => {
-    const text = it.type === 'container'
-      ? 'Удалятся контейнер, все его заказы, задачи, комментарии, заметки, транспортные данные и история. Вернуть будет нельзя.'
-      : it.type === 'order' ? 'Удалятся заказ, его задачи и комментарии. Вернуть будет нельзя.' : 'Удалятся задача и её комментарии. Вернуть будет нельзя.';
-    if (await ask({ title: 'Удалить навсегда?', text, ok: 'Удалить навсегда', danger: true })) purgeItem(it);
+    const text = PURGE_TEXT[it.type as string] ?? 'Вернуть будет нельзя.';
+    if ((await ask({ title: 'Удалить навсегда?', text, ok: 'Удалить навсегда', danger: true })) === true) purgeItem(it);
   };
   return (
     <div className="screen">
@@ -167,36 +173,46 @@ export function TrashScreen() {
 
 const reasonText = (r: string) => r.replace(' на сервере', '').replace(' (конфликт)', '');
 
+/** Файл с текущими данными — на случай, если понадобится копия вне приложения. */
+function downloadCopy() {
+  const blob = new Blob([JSON.stringify(getState(), null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `postavki-${today()}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 export function BackupsScreen() {
   useStore();
   const [server, setServer] = useState<ServerBackup[] | null | 'error'>(null);
-  useEffect(() => { listServerBackups().then(setServer).catch(() => setServer('error')); }, []);
-  const local = listBackups();
+  const reload = () => { listServerBackups().then(setServer).catch(() => setServer('error')); };
+  useEffect(reload, []);
+  // Один список: копии на сервере и копии, которые есть только на этом устройстве.
+  const rows = server === null ? [] : combineBackups(server === 'error' ? [] : server, [...listBackups(), ...queuedBackups()]);
 
   const restore = async (load: () => Promise<State> | State, when: string) => {
-    if (!(await ask({ title: `Восстановить копию от ${when}?`, text: 'Текущие данные тоже сохранятся в копиях.', ok: 'Восстановить' }))) return;
+    if ((await ask({ title: `Восстановить копию от ${when}?`, text: 'Текущие данные тоже сохранятся в копиях.', ok: 'Восстановить' })) !== true) return;
     try {
       const data = await load();
       if (!data || !Array.isArray(data.containers)) throw new Error('bad backup');
       restoreData(data);
       showToast('Восстановлено');
-      listServerBackups().then(setServer).catch(() => setServer('error'));
+      reload();
     } catch {
       await ask({ title: 'Не получилось', text: 'Проверьте интернет и попробуйте ещё раз.', ok: 'Понятно', cancel: 'Закрыть' });
     }
   };
-
-  // Без интернета показываем копии, сохранённые на этом устройстве.
-  const rows = server === 'error'
-    ? local.map((b) => ({ key: 'l' + b.at, at: b.at, reason: b.reason, load: () => b.data }))
-    : (server ?? []).map((b) => ({ key: 's' + b.id, at: new Date(b.created_at).getTime(), reason: b.reason, load: () => loadServerBackup(b.id) }));
 
   return (
     <div className="screen">
       <TopBar backTo="/settings" title="Резервные копии" />
       <div className="content">
         <p className="hint first">Копии делаются каждый день и перед удалением. Хранятся 30 дней.</p>
-        {server === 'error' && <p className="hint">Нет интернета — показаны копии с этого устройства.</p>}
+        {server === 'error' && <p className="hint">Нет интернета — показаны не все копии.</p>}
         {server === null ? <p className="muted pad">Загружаем…</p>
           : rows.length === 0 ? <p className="muted pad">Копий пока нет. Первая появится сегодня ночью.</p> : (
           <div className="card list">
@@ -208,6 +224,7 @@ export function BackupsScreen() {
             ))}
           </div>
         )}
+        <button className="btn btn-quiet btn-wide" style={{ marginTop: 16 }} onClick={downloadCopy}>Скачать копию</button>
       </div>
     </div>
   );

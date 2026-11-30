@@ -9,9 +9,16 @@ export function Menu({ items }: { items: MenuItem[] }) {
   useEffect(() => {
     if (!open) return;
     const off = (e: MouseEvent | TouchEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    // Esc закрывает меню (и не закрывает окно под ним).
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } };
     document.addEventListener('mousedown', off);
     document.addEventListener('touchstart', off);
-    return () => { document.removeEventListener('mousedown', off); document.removeEventListener('touchstart', off); };
+    window.addEventListener('keydown', esc, true);
+    return () => {
+      document.removeEventListener('mousedown', off);
+      document.removeEventListener('touchstart', off);
+      window.removeEventListener('keydown', esc, true);
+    };
   }, [open]);
   return (
     <div className="menu" ref={ref}>

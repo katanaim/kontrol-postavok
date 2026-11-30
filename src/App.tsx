@@ -7,12 +7,13 @@ import { Home } from './screens/Home';
 import { ContainerScreen } from './screens/ContainerScreen';
 import { OrderScreen } from './screens/OrderScreen';
 import { TaskScreen } from './screens/TaskScreen';
-import { TasksScreen, centerData } from './screens/TasksScreen';
+import { TasksScreen, centerData, centerCount } from './screens/TasksScreen';
 import { TransportScreen } from './screens/TransportScreen';
 import { SettingsScreen, ArchiveScreen, TrashScreen, BackupsScreen } from './screens/Other';
 import { startReminders } from './notify';
 import { startSync } from './sync';
 import { AuthGate } from './screens/Auth';
+import { useToday } from './ui/useToday';
 
 function screen(r: Route) {
   switch (r.name) {
@@ -24,7 +25,7 @@ function screen(r: Route) {
     case 'backups': return <BackupsScreen />;
     case 'container': return <ContainerScreen id={r.id} />;
     case 'transport': return <TransportScreen id={r.id} />;
-    case 'order': return <OrderScreen id={r.id} />;
+    case 'order': return <OrderScreen id={r.id} focus={r.focus} />;
     case 'task': return <TaskScreen id={r.id} />;
   }
 }
@@ -43,11 +44,24 @@ export function App() {
 function Shell() {
   const r = useRoute();
   const s = useStore();
-  const { overdue, todayList } = centerData(s);
-  const badge = overdue.length + todayList.length;
+  useToday(); // значок пересчитывается в полночь и при возвращении в приложение
+  const badge = centerCount(centerData(s));
   const tab = tabOf(r);
 
   useEffect(() => { dailyBackup(); startReminders(); startSync(); }, []);
+
+  // Нажатие на уведомление, когда окно приложения уже открыто: служебный обработчик просит открыть экран.
+  useEffect(() => {
+    const sw = 'serviceWorker' in navigator ? navigator.serviceWorker : null;
+    if (!sw) return;
+    const on = (e: MessageEvent) => {
+      const url = (e.data as { type?: string; url?: string } | null)?.type === 'open' ? e.data.url : null;
+      if (typeof url === 'string' && url.startsWith('#/')) go(url.slice(1));
+    };
+    sw.addEventListener('message', on);
+    sw.startMessages?.();
+    return () => sw.removeEventListener('message', on);
+  }, []);
 
   const tabs = [
     { id: 'home', label: 'Главная', icon: HomeIcon, to: '/' },

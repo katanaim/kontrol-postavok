@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { produce, type Draft } from 'immer';
 import { TEMPLATE, templateFor, templateIndex, stageIndex, type Flags, type StageId, type TemplateTask } from './template';
 import { addDays, today } from './dates';
+import { KEYS, readKey, writeKey, removeKey, onExternalChange, onPersistError, persistMode } from './persist';
 
 export type Currency = 'USD' | 'RUB' | 'CNY' | 'EUR';
 export type Money = { amount: number | null; cur: Currency };
@@ -41,30 +42,49 @@ export type State = {
   lastBackup: string | null;
 };
 
-const KEY = 'kontrol-postavok:v1';
-const BACKUPS = 'kontrol-postavok:backups';
-
 const empty = (): State => ({ version: 1, containers: [], orders: [], tasks: [], comments: [], transportHistory: [], notified: {}, lastBackup: null });
 
+// Данные на устройстве — через persist.ts (IndexedDB, загруженная до запуска интерфейса; в тестах и
+// старых браузерах — localStorage). Формат и ключ прежние, поэтому старые сохранения читаются как есть.
 function load(): State {
   try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) return { ...empty(), ...JSON.parse(raw) };
+    const saved = readKey<Partial<State>>(KEYS.state);
+    if (saved && typeof saved === 'object') return { ...empty(), ...saved };
   } catch { /* повреждённые данные — начинаем с резервной копии вручную */ }
   return empty();
 }
 
 let state: State = load();
+// Режим хранилища, из которого прочитаны данные. Если модуль загрузили раньше, чем подключилась IndexedDB,
+// перечитываем данные перед первой записью — иначе пустое состояние затёрло бы сохранённое.
+let loadedFrom = persistMode();
+function ensureLoaded() {
+  if (persistMode() === loadedFrom) return;
+  loadedFrom = persistMode();
+  state = load();
+}
+
 const listeners = new Set<() => void>();
 let savedAt = 0;
 const savedListeners = new Set<() => void>();
 
+const FULL_TEXT = 'Не удалось сохранить изменения: на устройстве закончилось место.';
+let fullShown = false;
+function storageFull() {
+  if (fullShown) return;
+  fullShown = true;
+  alert(FULL_TEXT);
+}
+onPersistError(storageFull);
+
+/** silent — служебная запись (напоминания, отметка о копии): без «Сохранено». */
 function persist(silent = false) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(state));
+    writeKey(KEYS.state, state);
+    if (persistMode() === 'localstorage') fullShown = false; // место снова есть — при следующей ошибке предупредим опять
     if (!silent) { savedAt = Date.now(); savedListeners.forEach((l) => l()); }
-  } catch (e) {
-    alert('Не удалось сохранить изменения: на устройстве закончилось место.');
+  } catch {
+    storageFull();
   }
 }
 
@@ -72,9 +92,12 @@ function persist(silent = false) {
 const changeListeners = new Set<() => void>();
 export const onLocalChange = (l: () => void) => { changeListeners.add(l); return () => { changeListeners.delete(l); }; };
 
-function set(fn: (d: Draft<State>) => void) {
-  state = produce(state, fn);
-  persist();
+function set(fn: (d: Draft<State>) => void, silent = false) {
+  ensureLoaded();
+  const next = produce(state, fn);
+  if (next === state) return; // ничего не изменилось — не сохраняем и не показываем «Сохранено»
+  state = next;
+  persist(silent);
   listeners.forEach((l) => l());
   changeListeners.forEach((l) => l());
 }
@@ -82,20 +105,25 @@ function set(fn: (d: Draft<State>) => void) {
 /** Данные пришли с сервера: заменить без отметки «изменено здесь». */
 export function applyRemote(data: State) {
   state = { ...empty(), ...data };
+  loadedFrom = persistMode();
   persist(true);
   listeners.forEach((l) => l());
 }
 
-/** Очистка устройства при выходе. */
+/** Очистка устройства при выходе. Только по явному выходу из приложения. */
 export function wipeLocal() {
   state = empty();
-  try { localStorage.removeItem(KEY); localStorage.removeItem(BACKUPS); } catch { /* ignore */ }
+  loadedFrom = persistMode();
+  removeKey(KEYS.state);
+  removeKey(KEYS.backups);
   listeners.forEach((l) => l());
 }
 
 // Изменения из другой вкладки этого же браузера подхватываются сразу.
-window.addEventListener('storage', (e) => {
-  if (e.key === KEY) { state = load(); listeners.forEach((l) => l()); }
+onExternalChange(KEYS.state, () => {
+  state = load();
+  loadedFrom = persistMode();
+  listeners.forEach((l) => l());
 });
 
 const subscribe = (l: () => void) => { listeners.add(l); return () => listeners.delete(l); };
@@ -110,31 +138,38 @@ const uid = () => crypto.randomUUID();
 export type Backup = { at: number; reason: string; data: State };
 
 export function listBackups(): Backup[] {
-  try { return JSON.parse(localStorage.getItem(BACKUPS) || '[]'); } catch { return []; }
+  try {
+    const list = readKey<Backup[]>(KEYS.backups);
+    return Array.isArray(list) ? list : [];
+  } catch { return []; }
 }
 
 // Копии на устройстве — последние 5 (подробная история — на сервере, 30 дней).
 let backupHook: ((reason: string, data: State) => void) | null = null;
 export const setBackupHook = (fn: typeof backupHook) => { backupHook = fn; };
 
-export function backup(reason: string, data: State = state) {
-  const list = listBackups();
-  list.unshift({ at: Date.now(), reason, data });
+export function backup(reason: string, data?: State) {
+  ensureLoaded();
+  const copy = data ?? state;
+  const list = [{ at: Date.now(), reason, data: copy }, ...listBackups()]; // новый массив: прочитанный не меняем
   for (const n of [5, 2, 1]) {
-    try { localStorage.setItem(BACKUPS, JSON.stringify(list.slice(0, n))); break; } catch { /* нет места — храним меньше */ }
+    // В IndexedDB места хватает на все 5; в localStorage при нехватке храним меньше.
+    try { writeKey(KEYS.backups, list.slice(0, n)); break; } catch { /* нет места — храним меньше */ }
   }
-  backupHook?.(reason, data);
+  backupHook?.(reason, copy);
 }
 
 export function dailyBackup() {
+  ensureLoaded();
   if (state.lastBackup === today()) return;
   backup('Ежедневная копия');
-  set((d) => { d.lastBackup = today(); });
+  set((d) => { d.lastBackup = today(); }, true);
 }
 
 export function restoreData(data: State, reason = 'Перед восстановлением') {
   backup(reason);
   state = { ...empty(), ...data };
+  loadedFrom = persistMode();
   persist();
   listeners.forEach((l) => l());
   changeListeners.forEach((l) => l());
@@ -258,7 +293,83 @@ export function planFlags(orderId: string, f: Flags) {
   };
 }
 
+/**
+ * Куда встаёт задача шаблона, добавленная в уже существующий заказ: сразу после ближайшей предыдущей
+ * по шаблону задачи, которая есть в заказе, — там, где она стоит сейчас (этап и место могли поменять).
+ * Если эта задача — последняя в предыдущем этапе и стоит в нём, новая открывает свой этап, как в новом заказе.
+ * Если предыдущих нет — перед ближайшей следующей по шаблону.
+ */
+function placeInOrder(d: Draft<State>, orderId: string, t: TemplateTask): { stage: StageId; pos: number } {
+  const live = d.tasks.filter((x) => x.orderId === orderId && !x.deletedAt);
+  const byKey = new Map(live.filter((x) => x.key).map((x) => [x.key!, x]));
+  // Порядок этапа как на экране: по позиции, при равных — по порядку хранения.
+  const stageList = (stage: StageId) => live.filter((x) => x.stage === stage).sort((a, b) => a.pos - b.pos);
+  const renumber = (list: Draft<Task>[]) => list.forEach((x, k) => { x.pos = k; });
+  const ti = templateIndex(t.key);
+
+  let anchor: Draft<Task> | undefined;
+  for (let i = ti - 1; i >= 0 && !anchor; i--) anchor = byKey.get(TEMPLATE[i].key);
+  if (anchor) {
+    const anchorTpl = TEMPLATE[templateIndex(anchor.key!)];
+    if (anchorTpl.stage !== t.stage && anchor.stage === anchorTpl.stage) {
+      // Первая задача своего этапа (например, «Запросить коносамент» после «Контейнер вышел»).
+      const list = stageList(t.stage);
+      return { stage: t.stage, pos: list.length ? list[0].pos - 1 : 0 };
+    }
+    const list = stageList(anchor.stage);
+    const i = list.indexOf(anchor);
+    const next = list[i + 1];
+    if (!next) return { stage: anchor.stage, pos: anchor.pos + 1 };
+    if (next.pos > anchor.pos) return { stage: anchor.stage, pos: (anchor.pos + next.pos) / 2 };
+    renumber(list); // одинаковые позиции — сначала нумеруем этап по порядку
+    return { stage: anchor.stage, pos: i + 0.5 };
+  }
+
+  let after: Draft<Task> | undefined;
+  for (let i = ti + 1; i < TEMPLATE.length && !after; i++) after = byKey.get(TEMPLATE[i].key);
+  if (after) {
+    const list = stageList(after.stage);
+    const i = list.indexOf(after);
+    const prev = list[i - 1];
+    if (!prev) return { stage: after.stage, pos: after.pos - 1 };
+    if (prev.pos < after.pos) return { stage: after.stage, pos: (prev.pos + after.pos) / 2 };
+    renumber(list);
+    return { stage: after.stage, pos: i - 0.5 };
+  }
+
+  const list = stageList(t.stage);
+  return { stage: t.stage, pos: list.length ? list[list.length - 1].pos + 1 : 0 };
+}
+
+// ---------- Возврат завершённого заказа в работу ----------
+
+export type ReopenNotice = { orderId: string; containerUnarchived: boolean };
+let reopenNotice: ReopenNotice | null = null;
+
+/**
+ * Что вернула в работу последняя отметка задачи (toggleTask) или правка заказа (updateOrder):
+ * завершённый заказ снова активен, а его контейнер, если был в архиве, возвращён из архива.
+ * Читается один раз; null — ничего не возвращалось.
+ */
+export function takeReopenNotice(): ReopenNotice | null {
+  const r = reopenNotice;
+  reopenNotice = null;
+  return r;
+}
+
+function reopenOrder(d: Draft<State>, orderId: string) {
+  const o = d.orders.find((x) => x.id === orderId);
+  if (!o || o.status !== 'done') return;
+  o.status = 'active';
+  o.doneAt = null;
+  const c = d.containers.find((x) => x.id === o.containerId);
+  const unarchive = !!c && c.archived;
+  if (c && unarchive) c.archived = false;
+  reopenNotice = { orderId, containerUnarchived: unarchive };
+}
+
 export function updateOrder(id: string, input: OrderInput, removeTasks: boolean) {
+  reopenNotice = null;
   set((d) => {
     const o = d.orders.find((x) => x.id === id)!;
     Object.assign(o, input, { atk: input.chz && input.atk });
@@ -266,22 +377,23 @@ export function updateOrder(id: string, input: OrderInput, removeTasks: boolean)
     const live = d.tasks.filter((t) => t.orderId === id && !t.deletedAt);
     const want = new Set(templateFor(f).map((t) => t.key));
     const have = new Set(live.map((t) => t.key));
-    // Добавляем недостающие условные задачи на их место в шаблоне.
+    let addedUndone = false;
+    // Добавляем недостающие условные задачи рядом с соседями по шаблону (см. placeInOrder).
     for (const t of TEMPLATE) {
       if (!want.has(t.key) || have.has(t.key)) continue;
       // Если задача ранее убиралась из-за параметров — возвращаем её же, с историей.
       const old = d.tasks.filter((x) => x.orderId === id && x.key === t.key && x.deletedAt).sort((a, b) => b.deletedAt! - a.deletedAt!)[0];
-      if (old) { old.deletedAt = null; live.push(old); continue; }
-      const ti = templateIndex(t.key);
-      const same = live.filter((x) => x.stage === t.stage && x.key);
-      const before = same.filter((x) => templateIndex(x.key!) < ti).map((x) => x.pos);
-      const after = same.filter((x) => templateIndex(x.key!) > ti).map((x) => x.pos);
-      const lo = before.length ? Math.max(...before) : null;
-      const hi = after.length ? Math.min(...after) : null;
-      const pos = lo != null && hi != null ? (lo + hi) / 2 : lo != null ? lo + 1 : hi != null ? hi - 1 : 0;
-      const task = taskFromTemplate(id, t, f, pos);
+      if (old) {
+        old.deletedAt = null;
+        live.push(old);
+        if (!old.done) addedUndone = true;
+        continue;
+      }
+      const { stage, pos } = placeInOrder(d, id, t);
+      const task = { ...taskFromTemplate(id, t, f, pos), stage };
       d.tasks.push(task);
       live.push(task as Draft<Task>);
+      addedUndone = true;
     }
     // Обновляем подсказки, зависящие от параметров.
     for (const t of live) {
@@ -291,6 +403,8 @@ export function updateOrder(id: string, input: OrderInput, removeTasks: boolean)
     if (removeTasks) {
       for (const t of live) if (t.key && !want.has(t.key)) t.deletedAt = Date.now();
     }
+    // В завершённом заказе появились невыполненные задачи — заказ снова в работе.
+    if (addedUndone) reopenOrder(d, id);
   });
 }
 
@@ -307,13 +421,17 @@ export function deleteOrder(id: string) {
 /** Переключает статус. Возвращает true, если после этого все задачи заказа выполнены. */
 export function toggleTask(id: string): boolean {
   let allDone = false;
+  reopenNotice = null;
   set((d) => {
     const t = d.tasks.find((x) => x.id === id)!;
     const now = Date.now();
     t.history.push({ at: now, from: t.done, to: !t.done });
     t.done = !t.done;
     t.doneAt = t.done ? now : null;
-    if (!t.done) d.notified[`task:${t.id}`] = '';
+    if (!t.done) {
+      d.notified[`task:${t.id}`] = '';
+      reopenOrder(d, t.orderId); // задача снова в работе — и заказ тоже (иначе она не напомнит о себе)
+    }
     const rest = d.tasks.filter((x) => x.orderId === t.orderId && !x.deletedAt);
     allDone = t.done && rest.every((x) => x.done);
   });
@@ -378,8 +496,9 @@ export function addComment(targetType: Comment['targetType'], targetId: string, 
 export function editComment(id: string, text: string) {
   set((d) => { const c = d.comments.find((x) => x.id === id)!; c.text = text; c.editedAt = Date.now(); });
 }
+/** Удаление в корзину: запись можно восстановить или удалить окончательно. */
 export function removeComment(id: string) {
-  set((d) => { d.comments = d.comments.filter((x) => x.id !== id); });
+  set((d) => { const c = d.comments.find((x) => x.id === id); if (c) c.deletedAt = Date.now(); });
 }
 
 // ---------- Корзина ----------
@@ -387,7 +506,29 @@ export function removeComment(id: string) {
 export type TrashItem =
   | { type: 'container'; id: string; title: string; sub: string; at: number }
   | { type: 'order'; id: string; title: string; sub: string; at: number }
-  | { type: 'task'; id: string; title: string; sub: string; at: number };
+  | { type: 'task'; id: string; title: string; sub: string; at: number }
+  | { type: 'comment'; id: string; title: string; sub: string; at: number };
+
+const snippet = (text: string, max = 60) => {
+  const t = text.replace(/\s+/g, ' ').trim();
+  return t.length > max ? t.slice(0, max - 1).trimEnd() + '…' : t;
+};
+
+/** Где был комментарий: «Контейнер — заказ/задача»; null, если сам объект удалён. */
+function commentPlace(s: State, cm: Comment): string | null {
+  const cont = (id: string) => s.containers.find((c) => c.id === id && !c.deletedAt);
+  const ord = (id: string) => s.orders.find((o) => o.id === id && !o.deletedAt);
+  if (cm.targetType === 'container') return cont(cm.targetId)?.name ?? null;
+  if (cm.targetType === 'order') {
+    const o = ord(cm.targetId);
+    const c = o && cont(o.containerId);
+    return o && c ? `${c.name} — ${o.name}` : null;
+  }
+  const t = s.tasks.find((x) => x.id === cm.targetId && !x.deletedAt);
+  const o = t && ord(t.orderId);
+  const c = o && cont(o.containerId);
+  return t && c ? `${c.name} — ${t.title}` : null;
+}
 
 export function trashItems(s: State): TrashItem[] {
   const items: TrashItem[] = [];
@@ -405,13 +546,19 @@ export function trashItems(s: State): TrashItem[] {
     const c = o && s.containers.find((x) => x.id === o.containerId);
     if (o && c && !o.deletedAt && !c.deletedAt) items.push({ type: 'task', id: t.id, title: t.title, sub: `Задача · ${cName(o.containerId)} — ${o.name}`, at: t.deletedAt });
   }
+  for (const cm of s.comments) if (cm.deletedAt) {
+    const place = commentPlace(s, cm);
+    if (place) items.push({ type: 'comment', id: cm.id, title: snippet(cm.text), sub: `Комментарий · ${place}`, at: cm.deletedAt });
+  }
   return items.sort((a, b) => b.at - a.at);
 }
 
 export function restoreItem(it: TrashItem) {
   set((d) => {
-    const list = it.type === 'container' ? d.containers : it.type === 'order' ? d.orders : d.tasks;
-    (list as { id: string; deletedAt: number | null }[]).find((x) => x.id === it.id)!.deletedAt = null;
+    const list: { id: string; deletedAt?: number | null }[] =
+      it.type === 'container' ? d.containers : it.type === 'order' ? d.orders : it.type === 'task' ? d.tasks : d.comments;
+    const x = list.find((y) => y.id === it.id);
+    if (x) x.deletedAt = null;
   });
 }
 
@@ -425,6 +572,7 @@ export function purgeItem(it: TrashItem) {
       d.containers = d.containers.filter((c) => c.id !== it.id);
       d.transportHistory = d.transportHistory.filter((h) => h.containerId !== it.id);
     }
+    if (it.type === 'comment') { d.comments = d.comments.filter((c) => c.id !== it.id); return; }
     if (it.type === 'order') orderIds = [it.id];
     taskIds = d.tasks.filter((t) => orderIds.includes(t.orderId)).map((t) => t.id);
     if (it.type === 'task') taskIds = [it.id];
@@ -435,6 +583,7 @@ export function purgeItem(it: TrashItem) {
   });
 }
 
+/** Отметка «напоминание отправлено» — служебная: сохраняется и уходит на сервер, но без «Сохранено». */
 export function markNotified(key: string) {
-  set((d) => { d.notified[key] = today(); });
+  set((d) => { d.notified[key] = today(); }, true);
 }

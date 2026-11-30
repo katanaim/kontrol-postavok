@@ -1,5 +1,6 @@
 // Исходный шаблон чек-листа. Новые заказы всегда создаются по нему,
-// изменения порядка внутри заказа сюда не попадают.
+// изменения порядка внутри заказа сюда не попадают. Правка шаблона не трогает уже созданные заказы:
+// их задачи хранят свой этап и позицию.
 
 export type Flags = { novelties: boolean; chz: boolean; atk: boolean };
 
@@ -30,14 +31,14 @@ export const TEMPLATE: TemplateTask[] = [
   { key: 'nat_catalog', title: 'Добавить товар в национальный каталог', stage: 'start', when: (f) => f.chz && f.novelties },
   { key: 'erp', title: 'Завести заказ в 1С', stage: 'start' },
   { key: 'prepay', title: 'Внести предоплату', stage: 'start' },
-  { key: 'nov_task', title: 'Поставить задачу на новинки', stage: 'start', when: nov },
 
-  { key: 'design', title: 'Согласовать макет / дизайн', stage: 'prep', when: nov },
+  // Порядок — как в брифе владельца: макет и образцы идут после этикеток (и задач ЧЗ рядом с ними).
   { key: 'pack', title: 'Согласовать упаковку / логотип / открытку', stage: 'prep' },
-  { key: 'samples_ok', title: 'Согласовать образцы', stage: 'prep', when: nov, note: () => 'Срок — когда поставщик должен изготовить образцы.' },
   { key: 'labels', title: 'Сделать этикетки', stage: 'prep' },
   { key: 'chz_topup', title: 'Пополнить счёт «Честного знака»', stage: 'prep', when: chz },
   { key: 'chz_emit', title: 'Эмитировать коды', stage: 'prep', when: chz },
+  { key: 'design', title: 'Согласовать макет / дизайн', stage: 'prep', when: nov },
+  { key: 'samples_ok', title: 'Согласовать образцы', stage: 'prep', when: nov, note: () => 'Срок — когда поставщик должен изготовить образцы.' },
   { key: 'confirm_ready', title: 'Подтвердить ещё раз дату готовности', stage: 'prep' },
 
   { key: 'book', title: 'Забукировать судно', stage: 'ship', note: () => 'После букинга заполните транспортные данные.' },
@@ -49,6 +50,7 @@ export const TEMPLATE: TemplateTask[] = [
   { key: 'invoice', title: 'Проверить упаковочный и финальный инвойс', stage: 'ship' },
   { key: 'gsheet', title: 'Обновила данные в Google-таблице?', stage: 'ship' },
   { key: 'erp_upd', title: 'Обновила данные в 1С?', stage: 'ship' },
+  { key: 'nov_task', title: 'Поставить задачу на новинки', stage: 'ship', when: nov },
   { key: 'balance', title: 'Оплатили ли баланс?', stage: 'ship' },
   { key: 'departed', title: 'Контейнер вышел', stage: 'ship' },
 

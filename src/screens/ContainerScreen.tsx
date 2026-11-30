@@ -1,12 +1,24 @@
 import { useState } from 'react';
 import { Plus, ChevronRight, Truck, Pencil, Archive, Trash2, RotateCcw, CalendarDays, Circle, CheckCircle2 } from 'lucide-react';
-import { useStore, liveOrders, currentOf, isOverdue, setArchived, deleteContainer } from '../store';
+import { useStore, liveOrders, currentOf, isOverdue, setArchived, deleteContainer, moneyText, type Transport } from '../store';
 import { TopBar, Empty, ask } from '../ui/kit';
-import { Menu } from '../ui/Menu';
+import { Menu, type MenuItem } from '../ui/Menu';
 import { Comments } from '../ui/Comments';
 import { ContainerSheet, OrderSheet } from './forms';
 import { fmtDate, toISO } from '../dates';
 import { go } from '../router';
+
+/** Краткая сводка транспортных данных по всем пяти полям; «Пока не заполнены» — только если пусто всё. */
+export function transportSummary(t: Transport) {
+  const parts = [
+    t.etd && `ETD ${fmtDate(t.etd)}`,
+    t.eta && `ETA ${fmtDate(t.eta)}`,
+    t.loadDate && `загрузка ${fmtDate(t.loadDate)}`,
+    t.freight.amount != null && `фрахт ${moneyText(t.freight)}`,
+    t.rail.amount != null && `ЖД ${moneyText(t.rail)}`,
+  ].filter(Boolean);
+  return parts.length ? parts.join(' · ') : 'Пока не заполнены';
+}
 
 export function ContainerScreen({ id }: { id: string }) {
   const s = useStore();
@@ -17,26 +29,24 @@ export function ContainerScreen({ id }: { id: string }) {
 
   const orders = liveOrders(s, c.id);
   const allDone = orders.length > 0 && orders.every((o) => o.status === 'done');
-  const t = c.transport;
-  const transportSub = t.eta || t.etd || t.loadDate
-    ? [t.etd && `ETD ${fmtDate(t.etd)}`, t.eta && `ETA ${fmtDate(t.eta)}`].filter(Boolean).join('   ') || `Загрузка ${fmtDate(t.loadDate)}`
-    : 'Пока не заполнены';
+  const transportSub = transportSummary(c.transport);
+  const toArchive = async () => {
+    if (await ask({ title: 'Переместить в архив?', text: 'Вернуть его можно в «Настройки → Архив».', ok: 'В архив' })) { setArchived(c.id, true); go('/'); }
+  };
+  // «В архив» — только когда в контейнере есть заказы и все они завершены (ТЗ 2.1, 17.1).
+  const menu: MenuItem[] = [
+    { label: 'Изменить', icon: <Pencil size={18} />, onClick: () => setEdit(true) },
+    ...(c.archived
+      ? [{ label: 'Вернуть в работу', icon: <RotateCcw size={18} />, onClick: () => setArchived(c.id, false) }]
+      : allDone ? [{ label: 'В архив', icon: <Archive size={18} />, onClick: toArchive }] : []),
+    { label: 'Удалить', icon: <Trash2 size={18} />, danger: true, onClick: async () => {
+        if (await ask({ title: 'Удалить контейнер?', text: 'Его можно будет вернуть из корзины вместе со всеми заказами.', ok: 'Удалить', danger: true })) { deleteContainer(c.id); go('/'); }
+      } },
+  ];
 
   return (
     <div className="screen">
-      <TopBar backTo={c.archived ? '/archive' : '/'} title={c.name} right={
-        <Menu items={[
-          { label: 'Изменить', icon: <Pencil size={18} />, onClick: () => setEdit(true) },
-          c.archived
-            ? { label: 'Вернуть в работу', icon: <RotateCcw size={18} />, onClick: () => setArchived(c.id, false) }
-            : { label: 'В архив', icon: <Archive size={18} />, onClick: async () => {
-                if (await ask({ title: 'Переместить в архив?', text: 'Вернуть его можно в «Настройки → Архив».', ok: 'В архив' })) { setArchived(c.id, true); go('/'); }
-              } },
-          { label: 'Удалить', icon: <Trash2 size={18} />, danger: true, onClick: async () => {
-              if (await ask({ title: 'Удалить контейнер?', text: 'Его можно будет вернуть из корзины вместе со всеми заказами.', ok: 'Удалить', danger: true })) { deleteContainer(c.id); go('/'); }
-            } },
-        ]} />
-      } />
+      <TopBar backTo={c.archived ? '/archive' : '/'} title={c.name} right={<Menu items={menu} />} />
       <div className="content">
         <p className="subtitle">№ {c.number}</p>
 
@@ -49,9 +59,7 @@ export function ContainerScreen({ id }: { id: string }) {
         {!c.archived && allDone && (
           <div className="banner banner-done">
             <span>Все заказы завершены. Архивировать контейнер?</span>
-            <button className="btn btn-quiet sm" onClick={async () => {
-              if (await ask({ title: 'Переместить в архив?', text: 'Вернуть его можно в «Настройки → Архив».', ok: 'В архив' })) { setArchived(c.id, true); go('/'); }
-            }}>В архив</button>
+            <button className="btn btn-quiet sm" onClick={toArchive}>В архив</button>
           </div>
         )}
 

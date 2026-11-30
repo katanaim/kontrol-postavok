@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { ChevronLeft, Check, X } from 'lucide-react';
 import { back } from '../router';
 import { useSavedAt } from '../store';
@@ -159,18 +159,60 @@ export function Check1({ done, overdue, onClick, label }: { done: boolean; overd
   );
 }
 
-/** Строка с датой: нажатие открывает системный выбор даты. */
-export function DateField({ value, onChange, placeholder = 'Не указана', clearable = true }: { value: string | null; onChange: (v: string | null) => void; placeholder?: string; clearable?: boolean }) {
+// Телефон: системный выбор даты открывается сам по касанию поля — не вмешиваемся.
+const isPhone = () => {
+  try { return matchMedia('(hover: none) and (pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600; } catch { return false; }
+};
+
+/** Открыть системный выбор даты (компьютер, планшет): прозрачное поле само по клику его не открывает. */
+function openPicker(el: HTMLInputElement | null) {
+  if (!el || isPhone()) return;
+  const picker = el as HTMLInputElement & { showPicker?: () => void };
+  if (typeof picker.showPicker !== 'function') return;
+  try { picker.showPicker(); } catch { /* уже открыт или браузер не разрешил */ }
+}
+
+/** Ближайшая строка-группа: нажатие в любом месте строки работает как нажатие на поле. */
+function useRowClick(ref: RefObject<HTMLElement>, onRow: (e: Event) => void) {
+  const cb = useRef(onRow);
+  cb.current = onRow;
+  useEffect(() => {
+    const row = ref.current?.closest('.group-row');
+    if (!row) return;
+    const on = (e: Event) => {
+      const t = e.target as Element | null;
+      if (t && t.closest('button, input, select, textarea, a')) return;
+      cb.current(e);
+    };
+    row.addEventListener('click', on);
+    return () => row.removeEventListener('click', on);
+  }, [ref]);
+}
+
+/**
+ * Строка с датой: нажатие на значение (и на всю строку) открывает системный выбор даты.
+ * label — подпись поля для экранного диктора, если пустое значение показывает другой текст.
+ */
+export function DateField({ value, onChange, placeholder = 'Не указана', clearable = true, label }: {
+  value: string | null; onChange: (v: string | null) => void; placeholder?: string; clearable?: boolean; label?: string;
+}) {
   const ref = useRef<HTMLInputElement>(null);
+  // Нажатие на строку (подпись, значок, пустое место) открывает выбор даты. На телефоне строку-<label>
+  // браузер сам переадресует в поле; на компьютере и планшете открываем сами, без второго срабатывания.
+  useRowClick(ref, (e) => {
+    const el = ref.current;
+    if (!el) return;
+    if (isPhone()) { if (!el.closest('label')) el.focus(); return; }
+    e.preventDefault();
+    el.focus();
+    openPicker(el);
+  });
   return (
     <span className="date-field">
-      <span className={value ? '' : 'muted'}>{value ? fmtDate(value) : placeholder}</span>
-      <input ref={ref} type="date" value={value ?? ''} onChange={(e) => onChange(e.target.value || null)} aria-label={placeholder}
-        onClick={(e) => {
-          // В браузерах на компьютере и iPad клик по полю даты сам календарь не открывает.
-          const el = e.currentTarget as HTMLInputElement & { showPicker?: () => void };
-          try { el.showPicker?.(); } catch { /* уже открыт или не поддерживается */ }
-        }} />
+      <span className={'date-value' + (value ? '' : ' muted')}>{value ? fmtDate(value) : placeholder}</span>
+      <input ref={ref} type="date" value={value ?? ''} aria-label={label ?? placeholder}
+        onClick={(e) => openPicker(e.currentTarget)}
+        onChange={(e) => onChange(e.target.value || null)} />
       {clearable && value && (
         <button type="button" className="clear-btn" aria-label="Очистить дату" onClick={(e) => { e.preventDefault(); e.stopPropagation(); onChange(null); }}><X size={14} /></button>
       )}
@@ -178,13 +220,56 @@ export function DateField({ value, onChange, placeholder = 'Не указана'
   );
 }
 
+/**
+ * Поле суммы. Сохраняет само: через ~0,6 с после ввода и при уходе с поля (и при закрытии страницы).
+ * Непонятный ввод не стирает прежнюю сумму: поле подсвечивается, сохранённое значение остаётся.
+ */
 export function MoneyInput({ value, onChange, placeholder = '0' }: { value: number | null; onChange: (v: number | null) => void; placeholder?: string }) {
   const [text, setText] = useState(fmtMoney(value));
-  useEffect(() => { setText(fmtMoney(value)); }, [value]);
+  const [bad, setBad] = useState(false);
+  const ref = useRef<HTMLInputElement>(null);
+  const committed = useRef(value);
+  const textRef = useRef(text);
+  textRef.current = text;
+  const changeRef = useRef(onChange);
+  changeRef.current = onChange;
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Сумма поменялась не отсюда (другое устройство, форма открыта заново) — показываем её.
+  useEffect(() => {
+    if (value === committed.current) return;
+    committed.current = value;
+    setText(fmtMoney(value));
+    setBad(false);
+  }, [value]);
+
+  const commit = useRef((final: boolean) => {
+    if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+    const n = parseMoney(textRef.current);
+    if (n === undefined) { setBad(true); return; }
+    setBad(false);
+    if (n !== committed.current) { committed.current = n; changeRef.current(n); }
+    if (final) setText(fmtMoney(n));
+  }).current;
+
+  useEffect(() => {
+    const flush = () => { if (timer.current) commit(false); };
+    window.addEventListener('pagehide', flush);
+    return () => { window.removeEventListener('pagehide', flush); flush(); };
+  }, [commit]);
+
+  useRowClick(ref, () => ref.current?.focus());
+
   return (
-    <input className="inline-input num" inputMode="decimal" placeholder={placeholder} value={text}
-      onChange={(e) => setText(e.target.value)}
-      onBlur={() => { const n = parseMoney(text); onChange(n); setText(fmtMoney(n)); }} />
+    <input ref={ref} className={'inline-input num' + (bad ? ' is-invalid' : '')} inputMode="decimal" placeholder={placeholder} value={text}
+      aria-invalid={bad || undefined}
+      onChange={(e) => {
+        setText(e.target.value);
+        textRef.current = e.target.value;
+        if (timer.current) clearTimeout(timer.current);
+        timer.current = setTimeout(() => commit(false), 600);
+      }}
+      onBlur={() => commit(true)} />
   );
 }
 
