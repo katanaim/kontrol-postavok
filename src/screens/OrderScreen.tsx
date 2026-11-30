@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Plus, ChevronDown, Pencil, Trash2, CheckCheck, RotateCcw, CalendarDays } from 'lucide-react';
-import { useStore, orderTasks, currentOf, isOverdue, dueOf, moveTask, reorderStage, deleteOrder, setOrderStatus, type Task, type State } from '../store';
+import {
+  useStore, orderTasks, currentOf, isOverdue, dueOf, moveTask, reorderStage, deleteOrder, setOrderStatus, taskColor, balanceDateOf,
+  type Task, type State,
+} from '../store';
+import { colorHex } from '../colors';
 import { STAGES, type StageId } from '../template';
 import { TopBar, Empty, Check1, ask } from '../ui/kit';
 import { Menu } from '../ui/Menu';
@@ -12,14 +16,25 @@ import { toggleWithFlow, offerFinish } from './flows';
 import { fmtDate, fmtDateTime, fmtMoney, today } from '../dates';
 import { go, replaceHash } from '../router';
 
-export function taskSub(t: Task, s: State) {
+function statusSub(t: Task, s: State) {
   if (t.done && t.doneAt) return { text: `Сделано ${fmtDateTime(t.doneAt)}`, tone: 'done' };
   const d = dueOf(t, s);
   if (t.etaOffset != null && !d) return { text: 'Ждём ETA', tone: 'muted' };
   if (!d) return t.kind === 'custom' && !t.done ? { text: 'Без срока', tone: 'muted' } : null;
-  if (d < today()) return { text: `Просрочено · до ${fmtDate(d)}`, tone: 'overdue' };
-  if (d === today()) return { text: 'Сегодня', tone: 'today' };
-  return { text: `До ${fmtDate(d)}`, tone: 'muted' };
+  const at = t.time ? ` · ${t.time}` : ''; // своё время напоминания
+  if (d < today()) return { text: `Просрочено · до ${fmtDate(d)}${at}`, tone: 'overdue' };
+  if (d === today()) return { text: `Сегодня${at}`, tone: 'today' };
+  return { text: `До ${fmtDate(d)}${at}`, tone: 'muted' };
+}
+
+/** Подпись под задачей: срок (и своё время); у «Оплатили ли баланс?» — ещё и сумма баланса, если указана. */
+export function taskSub(t: Task, s: State) {
+  const sub = statusSub(t, s);
+  const o = t.key === 'balance' ? s.orders.find((x) => x.id === t.orderId) : undefined;
+  if (o?.balance == null) return sub;
+  const money = `Баланс ${fmtMoney(o.balance)}`;
+  if (!sub) return { text: money, tone: 'muted' };
+  return { text: `${money} · ${sub.text.charAt(0).toLowerCase()}${sub.text.slice(1)}`, tone: sub.tone };
 }
 
 /** Перенос задачи перетаскиванием: в другой этап (если нужно) и на новое место в нём. */
@@ -110,7 +125,7 @@ export function OrderScreen({ id, focus }: { id: string; focus?: string }) {
       <div className={'task-row' + (t.done ? ' is-done' : '') + (flash === t.id ? ' is-focus' : '')} role="link" tabIndex={0} data-task-id={t.id}
         onClick={() => go(`/t/${t.id}`)}
         onKeyDown={(e) => { if (e.target === e.currentTarget && e.key === 'Enter') go(`/t/${t.id}`); }}>
-        <Check1 done={t.done} overdue={over} label={t.done ? 'Вернуть в работу' : 'Отметить сделанным'} onClick={() => toggleWithFlow(t.id)} />
+        <Check1 done={t.done} overdue={over} color={colorHex(taskColor(s, t))} label={t.done ? 'Вернуть в работу' : 'Отметить сделанным'} onClick={() => toggleWithFlow(t.id)} />
         <span className="task-text">
           <span className="task-title">{t.title}</span>
           {sub && <span className={'task-sub tone-' + sub.tone}>{sub.text}</span>}
@@ -175,6 +190,8 @@ export function OrderScreen({ id, focus }: { id: string; focus?: string }) {
             <div><dt>Скидки</dt><dd>{yesNo(o.discount)}</dd></div>
             <div><dt>Аванс</dt><dd>{fmtMoney(o.advance) || '—'}</dd></div>
             <div><dt>Депозит</dt><dd>{fmtMoney(o.deposit) || '—'}</dd></div>
+            <div><dt>Баланс</dt><dd>{fmtMoney(o.balance) || '—'}</dd></div>
+            <div><dt>Оплата баланса</dt><dd>{fmtDate(balanceDateOf(s, o)) || '—'}</dd></div>
           </dl>
         </section>
 

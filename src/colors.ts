@@ -14,6 +14,9 @@ export const COLORS = [
 
 export type ColorKey = (typeof COLORS)[number]['key'];
 
+/** Цвета для автоматического выбора: без красного — им помечены просрочки. Красный можно выбрать вручную. */
+export const AUTO_COLORS = COLORS.filter((c) => c.key !== 'red');
+
 export const isColorKey = (k: unknown): k is ColorKey => COLORS.some((c) => c.key === k);
 
 export const colorHex = (k: string | null | undefined) => COLORS.find((c) => c.key === k)?.hex ?? COLORS[0].hex;
@@ -24,7 +27,7 @@ export const colorLabel = (k: string | null | undefined) => COLORS.find((c) => c
 export function defaultColorFor(id: string): ColorKey {
   let h = 0;
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
-  return COLORS[h % COLORS.length].key;
+  return AUTO_COLORS[h % AUTO_COLORS.length].key;
 }
 
 /** Время напоминания по умолчанию (ТЗ 14.1). */

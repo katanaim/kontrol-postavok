@@ -153,7 +153,22 @@ ul { list-style: none; }
 .container-icon { flex: none; margin-top: 1px; color: var(--accent); }
 .container-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .container-title { font-size: 17px; font-weight: 600; color: var(--navy); margin-bottom: 2px; overflow-wrap: anywhere; }
-.container-dates { margin: -4px 0 2px; font-size: 13px; color: var(--text-2); }
+/* Сводка «Готовность / ETD / ETA / Загрузка»: на телефоне — сетка 2×2 отдельной строкой под заказами,
+   на широкой карточке — блок справа перед стрелкой. */
+.container-card { flex-wrap: wrap; row-gap: 10px; }
+.container-facts {
+  order: 1; flex: 0 0 calc(100% - 48px); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px;
+  margin: 0 12px 0 36px; padding-top: 10px; border-top: 1px solid var(--line);
+}
+.container-facts div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.container-facts dt { font-size: 12px; line-height: 1.35; color: var(--text-3); }
+.container-facts dd { font-size: 14px; line-height: 1.35; font-weight: 600; color: var(--navy); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.container-facts dd.is-empty { color: var(--text-3); font-weight: 500; }
+@media (min-width: 600px) {
+  .container-card { flex-wrap: nowrap; }
+  /* Ширина колонок постоянная — блоки соседних карточек стоят ровно друг под другом. */
+  .container-facts { order: 0; flex: none; grid-template-columns: repeat(2, 84px); gap: 8px 18px; margin: 1px 0 0; padding: 0; border: 0; }
+}
 .line { font-size: 14px; line-height: 1.45; color: var(--text-2); padding-left: 16px; text-indent: -16px; overflow-wrap: anywhere; }
 .line .dot { display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 4px; background: var(--accent); vertical-align: 1px; text-indent: 0; }
 .line-order { color: var(--text); font-weight: 500; }
@@ -230,11 +245,11 @@ ul { list-style: none; }
 
 .check {
   flex: none; display: flex; align-items: center; justify-content: center;
-  width: 26px; height: 26px; border-radius: 13px; border: 2px solid var(--check); color: #fff;
+  width: 26px; height: 26px; border-radius: 13px; border: 2px solid var(--ring, var(--check)); color: #fff;
   position: relative; transition: background-color .15s, border-color .15s;
 }
 .check::before { content: ''; position: absolute; inset: -9px; }
-.check:hover { border-color: var(--text-3); }
+.check:hover { border-color: var(--ring, var(--text-3)); }
 .check.is-overdue { border-color: var(--red); }
 .check.is-done { background: var(--green); border-color: var(--green); }
 
@@ -245,13 +260,15 @@ ul { list-style: none; }
 .params dd { font-weight: 500; text-align: right; }
 
 /* ---------- Задача ---------- */
-.task-heading, .task-title-input { font-size: 24px; font-weight: 700; line-height: 1.25; color: var(--navy); margin: 0 0 20px; }
-.task-title-input { width: 100%; border: 0; background: transparent; resize: none; padding: 0; field-sizing: content; }
+.task-title-input { font-size: 24px; font-weight: 700; line-height: 1.25; color: var(--navy); margin: 0 0 20px; }
+.task-title-input { width: 100%; border: 0; background: transparent; resize: none; padding: 0; field-sizing: content; overflow: hidden; }
 .task-title-input:focus { outline: none; box-shadow: 0 2px 0 var(--accent); }
 .status-done { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 10px 10px 16px; border-radius: var(--r-card); background: var(--green-soft); }
 .status-done-text { display: flex; align-items: center; gap: 8px; color: var(--green); font-weight: 600; }
-.note { display: flex; gap: 10px; margin-top: 16px; padding: 12px 14px; border-radius: var(--r-card); background: var(--accent-soft); color: var(--navy); font-size: 15px; }
-.note svg { flex: none; color: var(--accent); margin-top: 1px; }
+/* Описание задачи: многострочное, растёт по тексту. */
+.desc-input { field-sizing: content; min-height: 24px; line-height: 1.45; overflow: hidden; }
+.desc-input::placeholder { color: var(--text-3); }
+.desc-group .group-row-top { padding-top: 14px; padding-bottom: 14px; }
 .history { padding: 4px 16px; }
 .history li { display: flex; flex-direction: column; gap: 2px; padding: 10px 0; font-size: 15px; }
 .history li + li { border-top: 1px solid var(--line); }
@@ -286,6 +303,12 @@ button.group-row:hover { background: #FAFBFD; }
 .date-field .muted { font-weight: 400; }
 .date-field input[type=date] { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
 .date-field input[type=date]::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: auto; height: auto; cursor: pointer; }
+.time-value { padding: 8px 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.date-field input[type=time] { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; border: 0; }
+/* Компьютер: во время ввода видно само поле времени (можно набрать с клавиатуры). */
+@media (hover: hover) and (pointer: fine) {
+  .time-field input[type=time]:focus { opacity: 1; background: var(--surface); color: var(--navy); font: 500 16px var(--font); text-align: right; outline: none; }
+}
 .clear-btn { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 14px; color: var(--text-3); }
 .clear-btn::before { content: ''; position: absolute; inset: -8px; } /* зона нажатия 44 px */
 .clear-btn:hover { background: var(--fill); }
@@ -322,19 +345,71 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .send-btn:disabled { background: var(--check); opacity: 1; }
 
 /* ---------- Центр задач ---------- */
-.segments { display: flex; gap: 10px; }
-.segment { flex: 1; height: 44px; border-radius: 22px; font-size: 15px; font-weight: 500; text-align: center; border: 1.5px solid transparent; }
-.seg-overdue { background: var(--red-soft); color: var(--red); }
-.seg-today { background: var(--accent-soft); color: var(--accent); }
-.segment.is-on { border-color: currentColor; }
+.seg { display: flex; gap: 2px; padding: 2px; border-radius: 12px; background: var(--fill); }
+.seg-btn { position: relative; flex: 1; height: 40px; border-radius: 10px; font-size: 15px; font-weight: 500; color: var(--text-2); text-align: center; transition: background-color .15s, color .15s; }
+.seg-btn::before { content: ''; position: absolute; inset: -2px 0; } /* зона нажатия 44 px */
+.seg-btn:hover { color: var(--navy); }
+.seg-btn.is-on { background: var(--surface); color: var(--navy); font-weight: 600; box-shadow: 0 1px 3px rgba(19, 41, 75, .14); }
+.center-none { margin-top: 20px; padding: 14px 16px; border-radius: var(--r-card); background: var(--fill); color: var(--text-2); font-size: 15px; text-align: center; }
 .center-card { overflow: hidden; }
 .center-card.is-overdue { border-color: #F1D3D7; }
 .center-head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 4px 14px 4px 16px; color: var(--accent); }
+.center-head svg { flex: none; }
 .center-head b { flex: 1; min-width: 0; font-weight: 600; color: var(--navy); overflow-wrap: anywhere; }
 .center-task { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 6px 14px 6px 16px; border-top: 1px solid var(--line); cursor: pointer; }
 .center-task:hover { background: #FAFBFD; }
-.center-task-title { flex: 1; min-width: 0; font-size: 15px; overflow-wrap: anywhere; }
+.center-task-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; padding: 3px 0; }
+/* Точка цвета задачи перед названием; перенесённые строки названия — под текстом, а не под точкой. */
+.center-task-title { font-size: 15px; overflow-wrap: anywhere; padding-left: 16px; text-indent: -16px; }
+.cdot { display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 4px; vertical-align: 1px; text-indent: 0; }
+.center-task-sub { padding-left: 16px; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
+.center-time { flex: none; font-size: 14px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .center-ready svg { color: var(--accent); flex: none; }
+.center-ready .center-task-title, .center-ready .center-task-sub { padding-left: 0; text-indent: 0; }
+.days { display: flex; flex-direction: column; gap: 18px; }
+.day-title { margin: 0 0 8px 2px; font-size: 15px; font-weight: 600; color: var(--text-2); }
+.agenda-card { overflow: hidden; }
+.agenda-card > .center-task:first-child { border-top: 0; }
+
+/* Календарь: месяц с понедельника, под ним — задачи выбранного дня. */
+.cal { margin-top: 16px; padding: 2px 6px 8px; }
+.cal-head { display: flex; align-items: center; gap: 2px; min-height: 52px; padding-left: 10px; }
+.cal-title { flex: 1; min-width: 0; font-size: 17px; font-weight: 600; color: var(--navy); white-space: nowrap; }
+.cal-today { padding: 10px 8px; font-size: 15px; }
+.cal-week, .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.cal-week span { padding: 2px 0 6px; text-align: center; font-size: 12px; font-weight: 500; color: var(--text-3); }
+.cal-day { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; min-height: 50px; padding: 3px 0 4px; border-radius: 10px; }
+.cal-num { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 16px; font-size: 16px; font-variant-numeric: tabular-nums; transition: background-color .15s; }
+.cal-day:hover .cal-num { background: var(--fill); }
+.cal-day.is-today .cal-num { color: var(--accent); font-weight: 700; }
+.cal-day.is-over .cal-num { color: var(--red); }
+.cal-day.is-selected .cal-num { background: var(--navy); color: #fff; font-weight: 600; }
+.cal-day.is-today.is-selected .cal-num { background: var(--accent); }
+.cal-dots { display: flex; align-items: center; justify-content: center; gap: 3px; height: 8px; }
+.cal-dots i { width: 6px; height: 6px; border-radius: 3px; }
+.cal-dots b { font-size: 10px; line-height: 8px; font-weight: 600; color: var(--text-2); }
+.cal-list .section-title { font-size: 18px; }
+@media (min-width: 900px) {
+  .cal { padding: 4px 12px 12px; }
+  .cal-day { min-height: 74px; padding-top: 6px; gap: 7px; }
+  .cal-num { width: 36px; height: 36px; border-radius: 18px; }
+  .cal-dots i { width: 7px; height: 7px; border-radius: 4px; }
+  .cal-dots b { font-size: 11px; }
+}
+
+/* ---------- Цвет ---------- */
+.color-picker { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.swatches { display: grid; grid-template-columns: repeat(5, 44px); gap: 4px 10px; margin-left: -8px; } /* кружки — по краю подписи */
+@media (min-width: 600px) { .swatches { grid-template-columns: repeat(10, 44px); gap: 4px; } }
+.swatch { position: relative; width: 44px; height: 44px; border-radius: 22px; }
+.swatch::before { content: ''; position: absolute; inset: 8px; border-radius: 50%; background: var(--sw); transition: inset .12s; }
+.swatch.is-on::before { inset: 11px; box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--sw); }
+.color-inherit { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 14px; border-radius: 22px; border: 1.5px solid var(--line-strong); font-size: 15px; color: var(--navy); }
+.color-inherit.is-on { border-color: var(--accent); background: var(--accent-soft); font-weight: 500; }
+.color-inherit-dot { width: 12px; height: 12px; border-radius: 6px; }
+.color-group { padding: 8px 14px 12px; }
+.color-head { display: flex; align-items: center; gap: 12px; min-height: 36px; margin-bottom: 6px; }
+.color-group .color-picker { padding-left: 32px; } /* под подписью «Цвет» */
 
 /* ---------- Списки в корзине / копиях ---------- */
 .list { overflow: hidden; }

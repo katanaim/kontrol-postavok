@@ -6,10 +6,11 @@ import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vites
 import {
   addContainer, addOrder, addCustomTask, getState, wipeLocal, setTaskDue, toggleTask, setTransport,
   updateOrder, setOrderStatus, setArchived, deleteContainer, deleteOrder, deleteTask, restoreItem,
-  trashItems, applyRemote, type OrderInput, type Task, type State,
+  trashItems, applyRemote, setTaskTime, type OrderInput, type Task, type State,
 } from '../src/store';
 import { mergeStates } from '../src/merge';
 import { runReminders, startReminders, NOTIFY_HOUR } from '../src/notify';
+import { PUSH_KEY, OFF_KEY } from '../src/push';
 import { addDays } from '../src/dates';
 
 // Часовой пояс фиксируем (Москва, без летнего времени), чтобы результат не зависел от машины.
@@ -711,5 +712,114 @@ describe('Исправления: догоняющее напоминание о
     fail = false;
     await runAt(D, 11, 1);
     expect(titles()).toEqual(['123 контейнер — Игрушки', LABELS]);
+  });
+});
+
+describe('Своё время напоминания у задачи (поле «Время»; без него — 11:00)', () => {
+  it('время 09:30 — в 09:30, не раньше', async () => {
+    const { t } = oneTask(D);
+    setTaskTime(t.id, '09:30');
+    await runAt(D, 9, 29, 59);
+    expect(shown).toHaveLength(0);
+    await runAt(D, 9, 30);
+    expect(titles()).toEqual([LABELS]);
+    await runAt(D, 11);
+    expect(shown).toHaveLength(1);
+  });
+
+  it('время 15:00 — в 11:00 ещё нет; после срока — «Просрочено» каждый день в 15:00, не в 11:00', async () => {
+    const { t } = oneTask(D);
+    setTaskTime(t.id, '15:00');
+    await runAt(D, 11);
+    await runAt(D, 14, 59);
+    expect(shown).toHaveLength(0);
+    await runAt(D, 15);
+    await runAt(day(1), 11);
+    expect(shown.map((n) => n.body)).toEqual(['Срок сегодня']);
+    await runAt(day(1), 15, 1);
+    await runAt(day(1), 20);
+    expect(shown.map((n) => n.body)).toEqual(['Срок сегодня', 'Просрочено']);
+  });
+
+  it('время поменяли после напоминания — в тот же день приходит ещё раз, в новое время', async () => {
+    const { t } = oneTask(D);
+    await runAt(D, 11);
+    setNow(D, 12);
+    setTaskTime(t.id, '16:00');
+    await runAt(D, 12, 1);
+    await runAt(D, 15, 59);
+    expect(shown).toHaveLength(1);
+    await runAt(D, 16);
+    expect(shown).toHaveLength(2);
+  });
+
+  it('у разных задач — каждая в своё время; готовность заказа — всегда в 11:00', async () => {
+    const c = newContainer();
+    const o = newOrder(c, { readyAt: D });
+    const labels = taskOf(o, 'labels');
+    const pack = taskOf(o, 'pack');
+    setTaskDue(labels.id, D);
+    setTaskDue(pack.id, D);
+    setTaskTime(labels.id, '08:00');
+    setTaskTime(pack.id, '13:00');
+    await runAt(D, 8);
+    expect(titles()).toEqual([LABELS]);
+    await runAt(D, 11);
+    expect(titles()).toEqual([LABELS, '123 контейнер — Посуда']);
+    await runAt(D, 13);
+    expect(titles()).toEqual([LABELS, '123 контейнер — Посуда', '123 контейнер — Согласовать упаковку / логотип / открытку']);
+  });
+});
+
+describe('Push на этом устройстве (src/push.ts): сайт не дублирует напоминания сервера', () => {
+  const PUSH_ON = JSON.stringify({ endpoint: 'https://push.example/1' });
+  afterEach(() => {
+    localStorage.removeItem(PUSH_KEY);
+    localStorage.removeItem(OFF_KEY);
+  });
+
+  it('push включён — сайт уведомлений не показывает и отправленными не помечает (их присылает сервер)', async () => {
+    const { t } = oneTask(D);
+    newOrder(getState().containers[0].id, { name: 'Игрушки', readyAt: D });
+    vi.stubGlobal('PushManager', class {});
+    localStorage.setItem(PUSH_KEY, PUSH_ON);
+    await runAt(D);
+    await runAt(day(1));
+    expect(shown).toHaveLength(0);
+    expect(getState().notified[`task:${t.id}`]).toBeFalsy(); // '' — сброшено при назначении срока, не «отправлено»
+  });
+
+  it('push включён, но в браузере пропало разрешение — сайт тоже не может показывать', async () => {
+    oneTask(D);
+    vi.stubGlobal('PushManager', class {});
+    localStorage.setItem(PUSH_KEY, PUSH_ON);
+    FakeNotification.permission = 'denied';
+    await runAt(D);
+    expect(shown).toHaveLength(0);
+  });
+
+  it('подписка на сервере не сохранена (включено, но не подтверждено) — напоминает сам сайт', async () => {
+    oneTask(D);
+    vi.stubGlobal('PushManager', class {});
+    localStorage.setItem(PUSH_KEY, JSON.stringify({ endpoint: null }));
+    await runAt(D);
+    expect(titles()).toEqual([LABELS]);
+  });
+
+  it('браузер без push (отметка от другого браузера не действует) — напоминает сам сайт', async () => {
+    oneTask(D);
+    localStorage.setItem(PUSH_KEY, PUSH_ON);
+    await runAt(D);
+    expect(titles()).toEqual([LABELS]);
+  });
+
+  it('«Выключить на этом устройстве» — молчит и сайт; включили обратно — напоминает в тот же день', async () => {
+    oneTask(D);
+    localStorage.setItem(OFF_KEY, '1');
+    await runAt(D);
+    expect(shown).toHaveLength(0);
+    localStorage.removeItem(OFF_KEY);
+    await runAt(D, 11, 1);
+    expect(titles()).toEqual([LABELS]);
   });
 });

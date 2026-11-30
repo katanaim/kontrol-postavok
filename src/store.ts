@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { produce, type Draft } from 'immer';
 import { TEMPLATE, templateFor, templateIndex, stageIndex, type Flags, type StageId, type TemplateTask } from './template';
 import { addDays, today } from './dates';
-import { defaultColorFor, COLORS, DEFAULT_REMIND_TIME, type ColorKey } from './colors';
+import { defaultColorFor, COLORS, AUTO_COLORS, DEFAULT_REMIND_TIME, type ColorKey } from './colors';
 import { KEYS, readKey, writeKey, removeKey, onExternalChange, onPersistError, persistMode } from './persist';
 
 export type Currency = 'USD' | 'RUB' | 'CNY' | 'EUR';
@@ -33,6 +33,7 @@ export type Task = {
   createdAt: number; deletedAt: number | null;
   time?: string | null;    // 'HH:MM' — время напоминания; нет — DEFAULT_REMIND_TIME
   color?: ColorKey | null; // нет — цвет контейнера
+  noteEdited?: boolean;    // описание (note) изменено вручную — подсказка шаблона его больше не заменяет
 };
 
 export type Comment = { id: string; targetType: 'container' | 'order' | 'task'; targetId: string; text: string; createdAt: number; editedAt: number | null; deletedAt?: number | null };
@@ -228,7 +229,7 @@ export function addContainer(number: string, name: string) {
   set((d) => {
     const pos = Math.max(0, ...d.containers.map((c) => c.pos)) + 1;
     const used = new Set(d.containers.filter((c) => !c.deletedAt && !c.archived).map((c) => containerColor(c as Container)));
-    const color = COLORS.find((c) => !used.has(c.key))?.key ?? COLORS[d.containers.length % COLORS.length].key;
+    const color = AUTO_COLORS.find((c) => !used.has(c.key))?.key ?? AUTO_COLORS[d.containers.length % AUTO_COLORS.length].key;
     d.containers.push({ id, number, name, createdAt: Date.now(), pos, archived: false, deletedAt: null, transport: emptyTransport(), color });
   });
   return id;
@@ -408,7 +409,7 @@ export function updateOrder(id: string, input: OrderInput, removeTasks: boolean)
     // Обновляем подсказки, зависящие от параметров.
     for (const t of live) {
       const tpl = TEMPLATE.find((x) => x.key === t.key);
-      if (tpl?.note) t.note = tpl.note(f);
+      if (tpl?.note && !t.noteEdited) t.note = tpl.note(f); // описание, изменённое вручную, не трогаем
     }
     if (removeTasks) {
       for (const t of live) if (t.key && !want.has(t.key)) t.deletedAt = Date.now();
@@ -635,4 +636,29 @@ export function purgeItem(it: TrashItem) {
 /** Отметка «напоминание отправлено» — служебная: сохраняется и уходит на сервер, но без «Сохранено». */
 export function markNotified(key: string) {
   set((d) => { d.notified[key] = today(); }, true);
+}
+
+// ---------- Для экранов: цвет нового контейнера, дата оплаты баланса ----------
+
+/** Цвет, который получит новый контейнер (первый не занятый действующими контейнерами), — как в addContainer. */
+export function nextContainerColor(s: State): ColorKey {
+  const used = new Set(s.containers.filter((c) => !c.deletedAt && !c.archived).map((c) => containerColor(c)));
+  return AUTO_COLORS.find((c) => !used.has(c.key))?.key ?? AUTO_COLORS[s.containers.length % AUTO_COLORS.length].key;
+}
+
+/** Дата оплаты баланса: из заказа, а у старых заказов без этого поля — срок задачи «Оплатили ли баланс?». */
+export function balanceDateOf(s: State, o: Order): string | null {
+  if (o.balanceDate !== undefined) return o.balanceDate ?? null;
+  const t = s.tasks.find((x) => x.orderId === o.id && x.key === 'balance' && !x.deletedAt);
+  return t ? dueOf(t, s) : null;
+}
+
+/** Описание задачи (только этой задачи этого заказа; шаблон не меняется). */
+export function setTaskNote(id: string, note: string) {
+  set((d) => {
+    const t = d.tasks.find((x) => x.id === id);
+    if (!t || t.note === note) return;
+    t.note = note;
+    t.noteEdited = true;
+  });
 }

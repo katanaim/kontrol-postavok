@@ -61,7 +61,7 @@ describe('порядок задач в карточке контейнера (A3
     setTaskDue(byTitle(a, 'Сделать этикетки').id, '2026-12-07');
     setTaskDue(byTitle(b, 'Завести заказ в 1С').id, '2026-12-05');
     const host = await render(createElement(TasksScreen));
-    expect(cards(host, 'Просроченные')[0].rows).toEqual(['Завести заказ в 1С', 'Сделать этикетки']);
+    expect(cards(host, 'Просрочено')[0].rows).toEqual(['Завести заказ в 1С', 'Сделать этикетки']);
     // A3-55: рядом с просроченной задачей нет даты
     expect(host.querySelector('.center-task')?.textContent).toBe('Завести заказ в 1С');
     expect(host.textContent).not.toMatch(/\d\d\.\d\d/);
@@ -69,7 +69,7 @@ describe('порядок задач в карточке контейнера (A3
 });
 
 describe('строки «дата готовности» (A3-47, A2-47)', () => {
-  it('только действующие заказы; считаются в «Сегодня (N)»; карточки — в порядке главного экрана; с новинками — «получить образцы»', async () => {
+  it('только действующие заказы; считаются в «Сегодня»; карточки — в порядке главного экрана; с новинками — «получить образцы»', async () => {
     const c1 = addContainer('1', 'Первый');
     const c2 = addContainer('2', 'Второй');
     const c3 = addContainer('3', 'Третий');
@@ -89,7 +89,7 @@ describe('строки «дата готовности» (A3-47, A2-47)', () => 
       { c: 'Третий', rows: ['Сделать этикетки', 'Сегодня дата готовности заказа «Ткани»'] },
     ]);
     expect(host.textContent).not.toContain('Текстиль');
-    expect(buttonByText(host, 'Сегодня (4)')).toBeDefined();
+    expect(cards(host, 'Сегодня').flatMap((g) => g.rows)).toHaveLength(4);
     expect(centerCount(centerData(getState()))).toBe(4);
   });
 });
@@ -130,7 +130,7 @@ describe('переход из центра задач к задаче внутр
 });
 
 describe('смена дня без перезагрузки (A3-54)', () => {
-  it('при возвращении в приложение на следующий день «Сегодня» и «Просроченные» пересчитываются', async () => {
+  it('при возвращении в приложение на следующий день «Сегодня» и «Просрочено» пересчитываются', async () => {
     const o = addOrder(addContainer('1', '123 контейнер'), input(), '');
     setTaskDue(byTitle(o, 'Сделать этикетки').id, '2026-12-11');
     setTaskDue(byTitle(o, 'Внести предоплату').id, '2026-12-10');
@@ -139,6 +139,6 @@ describe('смена дня без перезагрузки (A3-54)', () => {
     setNow(2026, 12, 11, 8);
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     expect(cards(host, 'Сегодня')[0].rows).toEqual(['Сделать этикетки']);
-    expect(cards(host, 'Просроченные')[0].rows).toEqual(['Внести предоплату']);
+    expect(cards(host, 'Просрочено')[0].rows).toEqual(['Внести предоплату']);
   });
 });

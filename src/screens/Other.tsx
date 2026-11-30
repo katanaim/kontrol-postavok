@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Archive, Trash2, ChevronRight, Bell, DatabaseBackup, Cloud, RotateCcw, KeyRound, LogOut } from 'lucide-react';
+import { Archive, Trash2, ChevronRight, Bell, BellOff, DatabaseBackup, Cloud, RotateCcw, KeyRound, LogOut } from 'lucide-react';
 import { useStore, getState, trashItems, restoreItem, purgeItem, listBackups, restoreData, type TrashItem, type State } from '../store';
 import { TopBar, Empty, Sheet, ask, showToast } from '../ui/kit';
 import { changePassword, authErrorText } from '../cloud';
@@ -7,13 +7,13 @@ import {
   useSyncStatus, syncNow, waitForSync, hasUnsynced, logout, listServerBackups, queuedBackups, combineBackups, type ServerBackup,
 } from '../sync';
 import { ContainerCard } from './Home';
-import { notifyPermission, requestNotify, runReminders } from '../notify';
+import { runReminders } from '../notify';
+import { usePushStatus, enablePush, disablePush } from '../push';
 import { fmtDateTime, today } from '../dates';
 import { go } from '../router';
 
 export function SettingsScreen() {
   const s = useStore();
-  const [perm, setPerm] = useState(notifyPermission());
   const archived = s.containers.filter((c) => c.archived && !c.deletedAt).length;
   const trash = trashItems(s).length;
   const sync = useSyncStatus();
@@ -54,24 +54,7 @@ export function SettingsScreen() {
           </button>
         </div>
 
-        {perm !== 'unsupported' && (
-          <section className="section">
-            <h2 className="section-title">Уведомления</h2>
-            <div className="group">
-              {perm === 'default' ? (
-                <button className="group-row" onClick={async () => { const p = await requestNotify(); setPerm(p as typeof perm); runReminders(); }}>
-                  <Bell size={20} className="row-icon" /><span className="row-label row-action">Включить уведомления</span>
-                </button>
-              ) : (
-                <div className="group-row">
-                  <Bell size={20} className="row-icon" /><span className="row-label">Уведомления</span>
-                  <span className="row-value">{perm === 'granted' ? 'Включены' : 'Выключены'}</span>
-                </div>
-              )}
-            </div>
-            <p className="hint">Приходят в 11:00, пока сайт открыт.</p>
-          </section>
-        )}
+        <NotificationsSection />
 
         <section className="section">
           <h2 className="section-title">Аккаунт</h2>
@@ -90,6 +73,75 @@ export function SettingsScreen() {
       </div>
       <PasswordSheet open={pwOpen} onClose={() => setPwOpen(false)} />
     </div>
+  );
+}
+
+const IOS_HOME_SCREEN = 'Чтобы получать уведомления на iPhone: Поделиться → На экран «Домой», затем откройте сайт с иконки и включите их здесь.';
+
+/** «Уведомления»: включить / выключить на этом устройстве (push — даже когда сайт закрыт, см. src/push.ts). */
+function NotificationsSection() {
+  const status = usePushStatus();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  if (status === 'unsupported') return null;
+
+  const enable = async () => {
+    setError('');
+    setBusy(true);
+    try {
+      // Разрешение запрашивается внутри enablePush сразу, ещё в этом нажатии (иначе Safari не покажет запрос).
+      const r = await enablePush();
+      if (r === 'offline') setError('Нет интернета. Подключитесь и нажмите ещё раз.');
+      else if (r === 'error') setError('Не получилось включить. Попробуйте ещё раз.');
+      if (r === 'local-on') void runReminders();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const disable = async () => {
+    setError('');
+    await disablePush();
+  };
+
+  if (status === 'ios-install' || status === 'ios-update') {
+    return (
+      <section className="section">
+        <h2 className="section-title">Уведомления</h2>
+        <p className="hint first">{status === 'ios-install' ? IOS_HOME_SCREEN : 'Уведомления на iPhone работают с iOS 16.4. Обновите iOS в настройках телефона.'}</p>
+      </section>
+    );
+  }
+
+  const local = status === 'local-on' || status === 'local-off';
+  return (
+    <section className="section">
+      <h2 className="section-title">Уведомления</h2>
+      <div className="group">
+        {status === 'on' || status === 'local-on' ? (
+          <>
+            <div className="group-row">
+              <Bell size={20} className="row-icon" /><span className="row-label">Уведомления</span><span className="row-value">Включены</span>
+            </div>
+            <button className="group-row" onClick={disable}>
+              <BellOff size={20} className="row-icon" /><span className="row-label">Выключить на этом устройстве</span>
+            </button>
+          </>
+        ) : status === 'denied' ? (
+          <div className="group-row">
+            <BellOff size={20} className="row-icon" /><span className="row-label">Уведомления</span><span className="row-value">Выключены в настройках браузера</span>
+          </div>
+        ) : (
+          <button className="group-row" onClick={enable} disabled={busy}>
+            <Bell size={20} className="row-icon" /><span className="row-label row-action">Включить уведомления</span>
+            {busy && <span className="row-value">Включаем…</span>}
+          </button>
+        )}
+      </div>
+      {error && <p className="hint" role="alert">{error}</p>}
+      <p className="hint">
+        {local ? 'Приходят в выбранное время (по умолчанию в 11:00), пока сайт открыт.' : 'Приходят в выбранное время (по умолчанию в 11:00), даже когда сайт закрыт.'}
+      </p>
+    </section>
   );
 }
 

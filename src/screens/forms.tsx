@@ -1,9 +1,14 @@
 import { useEffect, useState } from 'react';
 import { CalendarDays, MessageSquare, Sparkles, ShieldCheck, ScanBarcode, Percent, Banknote } from 'lucide-react';
 import { Sheet, Toggle, DateField, MoneyInput, ask } from '../ui/kit';
-import { addContainer, updateContainer, addOrder, updateOrder, planFlags, addCustomTask, flagsOf, type Order, type OrderInput, type Container } from '../store';
+import { ColorPicker } from '../ui/ColorPicker';
+import {
+  addContainer, updateContainer, setContainerColor, containerColor, nextContainerColor, addOrder, updateOrder, planFlags,
+  addCustomTask, flagsOf, getState, balanceDateOf, type Order, type OrderInput, type Container,
+} from '../store';
 import { STAGES, type StageId } from '../template';
-import { parseMoney } from '../dates';
+import type { ColorKey } from '../colors';
+import { fmtMoney, parseMoney } from '../dates';
 import { go } from '../router';
 import { announceReopen } from './flows';
 
@@ -15,18 +20,27 @@ import { announceReopen } from './flows';
 export function ContainerSheet({ open, onClose, edit }: { open: boolean; onClose: () => void; edit?: Container }) {
   const [number, setNumber] = useState('');
   const [name, setName] = useState('');
-  const [init, setInit] = useState({ number: '', name: '' });
+  const [color, setColor] = useState<ColorKey | null>(null);
+  const [init, setInit] = useState<{ number: string; name: string; color: ColorKey | null }>({ number: '', name: '', color: null });
   useEffect(() => {
     if (!open) return;
-    const start = { number: edit?.number ?? '', name: edit?.name ?? '' };
-    setInit(start); setNumber(start.number); setName(start.name);
+    // Новый контейнер: заранее выбран цвет, который он получил бы сам.
+    const start = { number: edit?.number ?? '', name: edit?.name ?? '', color: edit ? containerColor(edit) : nextContainerColor(getState()) };
+    setInit(start); setNumber(start.number); setName(start.name); setColor(start.color);
   }, [open, edit?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const dirty = number !== init.number || name !== init.name;
+  const dirty = number !== init.number || name !== init.name || color !== init.color;
   const ok = number.trim() && name.trim();
   const done = () => {
     if (!ok) return;
-    if (edit) { updateContainer(edit.id, { number: number.trim(), name: name.trim() }); onClose(); }
-    else { const id = addContainer(number.trim(), name.trim()); onClose(); go(`/c/${id}`); }
+    if (edit) {
+      updateContainer(edit.id, { number: number.trim(), name: name.trim() });
+      if (color && color !== init.color) setContainerColor(edit.id, color); // цвет — только если поменяли здесь
+      onClose();
+    } else {
+      const id = addContainer(number.trim(), name.trim());
+      if (color) setContainerColor(id, color);
+      onClose(); go(`/c/${id}`);
+    }
   };
   return (
     <Sheet open={open} title={edit ? 'Контейнер' : 'Новый контейнер'} onCancel={onClose} onDone={done} doneDisabled={!ok} doneLabel={edit ? 'Готово' : 'Создать'} dirty={dirty}>
@@ -38,6 +52,10 @@ export function ContainerSheet({ open, onClose, edit }: { open: boolean; onClose
         <span className="field-label">Название</span>
         <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Например, 123 контейнер" onKeyDown={(e) => e.key === 'Enter' && done()} />
       </label>
+      <div className="field">
+        <span className="field-label">Цвет</span>
+        <ColorPicker value={color} onChange={(k) => { if (k) setColor(k); }} />
+      </div>
     </Sheet>
   );
 }
@@ -46,15 +64,27 @@ export function ContainerSheet({ open, onClose, edit }: { open: boolean; onClose
 
 const blankOrder = (): OrderInput => ({
   name: '', novelties: false, chz: false, atk: false, placedAt: null, readyAt: null,
-  amount: null, discount: false, advance: null, deposit: null,
+  amount: null, discount: false, advance: null, deposit: null, balance: null, balanceDate: null,
 });
 
+/** Поля заказа как они сохранены. Полей баланса у старых заказов нет — их и не дописываем. */
 const inputOf = (o: Order): OrderInput => {
-  const { name, novelties, chz, atk, placedAt, readyAt, amount, discount, advance, deposit } = o;
-  return { name, novelties, chz, atk, placedAt, readyAt, amount, discount, advance, deposit };
+  const { name, novelties, chz, atk, placedAt, readyAt, amount, discount, advance, deposit, balance, balanceDate } = o;
+  const r: OrderInput = { name, novelties, chz, atk, placedAt, readyAt, amount, discount, advance, deposit };
+  if (balance !== undefined) r.balance = balance;
+  if (balanceDate !== undefined) r.balanceDate = balanceDate;
+  return r;
 };
+/** Что показать в форме: у старых заказов дата оплаты баланса — срок задачи «Оплатили ли баланс?». */
+const formOf = (o: Order): OrderInput => ({ ...inputOf(o), balance: o.balance ?? null, balanceDate: balanceDateOf(getState(), o) });
 const INPUT_KEYS = Object.keys(blankOrder()) as (keyof OrderInput)[];
-type MoneyKey = 'amount' | 'advance' | 'deposit';
+type MoneyKey = 'amount' | 'advance' | 'deposit' | 'balance';
+
+/** Подсказка в пустой «Сумме баланса»: сумма заказа минус аванс и депозит, когда они указаны. */
+function balanceHint(f: OrderInput) {
+  if (f.amount == null || (f.advance == null && f.deposit == null)) return '0';
+  return fmtMoney(Math.max(0, f.amount - (f.advance ?? 0) - (f.deposit ?? 0))) || '0';
+}
 const sameFlags = (a: OrderInput, b: OrderInput) => {
   const x = flagsOf(a), y = flagsOf(b);
   return x.novelties === y.novelties && x.chz === y.chz && x.atk === y.atk;
@@ -68,7 +98,7 @@ export function OrderSheet({ open, onClose, containerId, edit }: { open: boolean
   const [typed, setTyped] = useState<Partial<Record<MoneyKey, string>>>({});
   useEffect(() => {
     if (!open) return;
-    const start = edit ? inputOf(edit) : blankOrder();
+    const start = edit ? formOf(edit) : blankOrder();
     setInit(start); setF(start); setComment(''); setTyped({});
   }, [open, edit?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const up = <K extends keyof OrderInput>(k: K, v: OrderInput[K]) => setF((p) => ({ ...p, [k]: v }));
@@ -106,10 +136,10 @@ export function OrderSheet({ open, onClose, containerId, edit }: { open: boolean
     announceReopen(); // в завершённый заказ добавились задачи — он снова в работе
   };
 
-  const moneyRow = (k: MoneyKey, label: string) => (
+  const moneyRow = (k: MoneyKey, label: string, placeholder?: string) => (
     <label className="group-row" onChange={(e) => { const v = (e.target as HTMLInputElement).value; setTyped((p) => ({ ...p, [k]: v })); }}>
       <Banknote size={20} className="row-icon" /><span className="row-label">{label}</span>
-      <MoneyInput value={f[k]} onChange={(v) => up(k, v)} />
+      <MoneyInput value={f[k] ?? null} onChange={(v) => up(k, v)} placeholder={placeholder} />
     </label>
   );
 
@@ -156,6 +186,11 @@ export function OrderSheet({ open, onClose, containerId, edit }: { open: boolean
         </div>
         {moneyRow('advance', 'Сумма аванса')}
         {moneyRow('deposit', 'Сумма депозита')}
+        {moneyRow('balance', 'Сумма баланса', balanceHint(f))}
+        <label className="group-row">
+          <CalendarDays size={20} className="row-icon" /><span className="row-label">Дата оплаты баланса</span>
+          <DateField value={f.balanceDate ?? null} onChange={(v) => up('balanceDate', v)} />
+        </label>
       </div>
 
       {!edit && (

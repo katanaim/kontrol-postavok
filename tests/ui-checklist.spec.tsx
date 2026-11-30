@@ -119,7 +119,7 @@ describe('строка задачи', () => {
 });
 
 describe('главная', () => {
-  it('текущая невыполненная задача — серая точка (tone-active), просроченная — красная; ETD/ETA на карточке', async () => {
+  it('текущая невыполненная задача — серая точка (tone-active), просроченная — красная; сводка дат на карточке', async () => {
     const c = addContainer('1', '123 контейнер');
     const a = addOrder(c, input({ name: 'Синий глаз' }), '');
     const b = addOrder(c, input({ name: 'Игрушки' }), '');
@@ -129,7 +129,10 @@ describe('главная', () => {
     const host = await render(createElement(Home));
     const lines = [...host.querySelectorAll('.container-card .line')];
     expect(lines.map((l) => l.className)).toEqual(['line tone-active', 'line tone-overdue']);
-    expect(host.querySelector('.container-dates')?.textContent).toBe('ETD 15.12 · ETA 21.12');
+    // Сводка вместо строки «ETD · ETA»: всегда четыре значения, пустые — «—».
+    expect(host.querySelector('.container-dates')).toBeNull();
+    expect([...host.querySelectorAll('.container-facts > div')].map((d) => [d.querySelector('dt')?.textContent, d.querySelector('dd')?.textContent]))
+      .toEqual([['Готовность', '—'], ['ETD', '15.12.2026'], ['ETA', '21.12.2026'], ['Загрузка', '—']]);
     expect(a).toBeTruthy();
   });
 

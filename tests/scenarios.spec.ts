@@ -1484,7 +1484,7 @@ describe('Экраны (отрисовка в happy-dom)', () => {
     setTaskDue(byTitle(o1, T.photoCheck).id, '2026-12-08');
     setTaskDue(byTitle(o2, T.pack).id, '2026-12-07');
     setTaskDue(byTitle(o3, T.invoice).id, '2026-12-10');
-    setTaskDue(byTitle(o3, T.book).id, '2026-12-20'); // будущая — не показывается
+    setTaskDue(byTitle(o3, T.book).id, '2026-12-20'); // будущая — в «Скоро», под своей датой
 
     const host = await render(createElement(TasksScreen));
     const sections = [...host.querySelectorAll('section')].map((sec) => ({
@@ -1495,9 +1495,14 @@ describe('Экраны (отрисовка в happy-dom)', () => {
       })),
     }));
     expect(sections).toEqual([
-      { title: 'Просроченные', groups: [{ c: '123 контейнер', tasks: [T.labels, T.photoCheck] }, { c: '112 контейнер', tasks: [T.pack] }] },
+      { title: 'Просрочено', groups: [{ c: '123 контейнер', tasks: [T.labels, T.photoCheck] }, { c: '112 контейнер', tasks: [T.pack] }] },
       { title: 'Сегодня', groups: [{ c: '111 контейнер', tasks: [T.invoice] }] },
+      { title: 'Скоро', groups: [] }, // по датам, а не по контейнерам
     ]);
+    const soon = [...host.querySelectorAll('section')].find((x) => x.querySelector('h2')?.textContent === 'Скоро')!;
+    expect(soon.querySelector('.day-title')?.textContent).toBe('Вс, 20 декабря');
+    expect([...soon.querySelectorAll('.center-task')].map((r) => [r.querySelector('.center-task-title')?.textContent, r.querySelector('.center-task-sub')?.textContent]))
+      .toEqual([[T.book, '111 контейнер']]);
     for (const name of ['Синий глаз', 'Посуда', 'Игрушки', 'секретный комментарий']) expect(host.textContent).not.toContain(name);
 
     // нажатие на задачу открывает её заказ с этой задачей (ТЗ 13.4)
@@ -1675,7 +1680,7 @@ describe('Экраны (отрисовка в happy-dom)', () => {
     await setValue(dates[0], '2026-11-20', 'дата размещения');
     await setValue(dates[1], '2026-12-15', 'дата готовности');
     const money = host.querySelectorAll('input.num');
-    expect(money).toHaveLength(3);
+    expect(money).toHaveLength(4); // + «Сумма баланса» (необязательная)
     for (const [i, v] of (['12 000', '3000', '1200,5'] as const).entries()) { await setValue(money[i], v); await blur(money[i]); }
     await setValue(host.querySelector('textarea[placeholder="Комментарий к заказу"]'), 'Согласован депозит 10%', 'комментарий');
     await click(buttonByText(host, 'Готово'), 'кнопка «Готово»');

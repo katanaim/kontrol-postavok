@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { ChevronLeft, Check, X } from 'lucide-react';
 import { back } from '../router';
 import { useSavedAt } from '../store';
@@ -150,9 +150,11 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
   );
 }
 
-export function Check1({ done, overdue, onClick, label }: { done: boolean; overdue?: boolean; onClick: () => void; label: string }) {
+/** color — цвет кольца невыполненной задачи (просроченная остаётся красной, выполненная — зелёной). */
+export function Check1({ done, overdue, onClick, label, color }: { done: boolean; overdue?: boolean; onClick: () => void; label: string; color?: string }) {
   return (
     <button type="button" className={'check' + (done ? ' is-done' : '') + (overdue ? ' is-overdue' : '')} aria-label={label} aria-pressed={done}
+      style={color ? ({ '--ring': color } as CSSProperties) : undefined}
       onClick={(e) => { e.stopPropagation(); onClick(); }}>
       {done && <Check size={15} strokeWidth={3} />}
     </button>
@@ -193,12 +195,11 @@ function useRowClick(ref: RefObject<HTMLElement>, onRow: (e: Event) => void) {
  * Строка с датой: нажатие на значение (и на всю строку) открывает системный выбор даты.
  * label — подпись поля для экранного диктора, если пустое значение показывает другой текст.
  */
-export function DateField({ value, onChange, placeholder = 'Не указана', clearable = true, label }: {
-  value: string | null; onChange: (v: string | null) => void; placeholder?: string; clearable?: boolean; label?: string;
-}) {
-  const ref = useRef<HTMLInputElement>(null);
-  // Нажатие на строку (подпись, значок, пустое место) открывает выбор даты. На телефоне строку-<label>
-  // браузер сам переадресует в поле; на компьютере и планшете открываем сами, без второго срабатывания.
+/**
+ * Нажатие на строку (подпись, значок, пустое место) открывает системный выбор. На телефоне строку-<label>
+ * браузер сам переадресует в поле; на компьютере и планшете открываем сами, без второго срабатывания.
+ */
+function usePickerRow(ref: RefObject<HTMLInputElement>) {
   useRowClick(ref, (e) => {
     const el = ref.current;
     if (!el) return;
@@ -207,6 +208,13 @@ export function DateField({ value, onChange, placeholder = 'Не указана'
     el.focus();
     openPicker(el);
   });
+}
+
+export function DateField({ value, onChange, placeholder = 'Не указана', clearable = true, label }: {
+  value: string | null; onChange: (v: string | null) => void; placeholder?: string; clearable?: boolean; label?: string;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  usePickerRow(ref);
   return (
     <span className="date-field">
       <span className={'date-value' + (value ? '' : ' muted')}>{value ? fmtDate(value) : placeholder}</span>
@@ -215,6 +223,28 @@ export function DateField({ value, onChange, placeholder = 'Не указана'
         onChange={(e) => onChange(e.target.value || null)} />
       {clearable && value && (
         <button type="button" className="clear-btn" aria-label="Очистить дату" onClick={(e) => { e.preventDefault(); e.stopPropagation(); onChange(null); }}><X size={14} /></button>
+      )}
+    </span>
+  );
+}
+
+/**
+ * Строка со временем ('ЧЧ:ММ'): пустое значение показывает placeholder (время по умолчанию) серым.
+ * Как и у даты, нажатие на строку открывает системный выбор времени.
+ */
+export function TimeField({ value, onChange, placeholder, label }: {
+  value: string | null; onChange: (v: string | null) => void; placeholder: string; label: string;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  usePickerRow(ref);
+  return (
+    <span className="date-field time-field">
+      <span className={'time-value' + (value ? '' : ' muted')}>{value || placeholder}</span>
+      <input ref={ref} type="time" value={value ?? ''} aria-label={label}
+        onClick={(e) => openPicker(e.currentTarget)}
+        onChange={(e) => onChange(e.target.value ? e.target.value.slice(0, 5) : null)} />
+      {value && (
+        <button type="button" className="clear-btn" aria-label="Очистить время" onClick={(e) => { e.preventDefault(); e.stopPropagation(); onChange(null); }}><X size={14} /></button>
       )}
     </span>
   );
