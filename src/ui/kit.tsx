@@ -29,23 +29,36 @@ export function TopBar({ title, backTo, right, large }: { title?: string; backTo
 
 // ---------- Модальное окно в стиле iOS-sheet ----------
 
-export function Sheet({ open, title, onCancel, onDone, doneLabel = 'Готово', doneDisabled, children }: {
-  open: boolean; title: string; onCancel: () => void; onDone: () => void; doneLabel?: string; doneDisabled?: boolean; children: ReactNode;
+/**
+ * dirty — в форме есть несохранённый ввод: «Отмена», тап мимо окна и Esc сначала спрашивают
+ * «Не сохранять изменения?», чтобы случайное касание не стирало заполненную форму.
+ */
+export function Sheet({ open, title, onCancel, onDone, doneLabel = 'Готово', doneDisabled, dirty, children }: {
+  open: boolean; title: string; onCancel: () => void; onDone: () => void; doneLabel?: string; doneDisabled?: boolean; dirty?: boolean; children: ReactNode;
 }) {
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  const cancelRef = useRef(onCancel);
+  cancelRef.current = onCancel;
+  const tryCancel = useRef(async () => {
+    if (dirtyRef.current && !(await ask({ title: 'Не сохранять изменения?', ok: 'Не сохранять', cancel: 'Вернуться', danger: true }))) return;
+    cancelRef.current();
+  }).current;
+
   useEffect(() => {
     if (!open) return;
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onCancel(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !dialogOpen()) void tryCancel(); };
     window.addEventListener('keydown', onKey);
     return () => { document.body.style.overflow = prev; window.removeEventListener('keydown', onKey); };
-  }, [open, onCancel]);
+  }, [open, tryCancel]);
   if (!open) return null;
   return (
-    <div className="sheet-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onCancel()}>
+    <div className="sheet-backdrop" onMouseDown={(e) => e.target === e.currentTarget && void tryCancel()}>
       <div className="sheet" role="dialog" aria-modal="true" aria-label={title}>
         <div className="sheet-bar">
-          <button className="text-btn" onClick={onCancel}>Отмена</button>
+          <button className="text-btn" onClick={() => void tryCancel()}>Отмена</button>
           <h2>{title}</h2>
           <button className="text-btn text-btn-strong" disabled={doneDisabled} onClick={onDone}>{doneLabel}</button>
         </div>
@@ -57,23 +70,45 @@ export function Sheet({ open, title, onCancel, onDone, doneLabel = 'Готово
 
 // ---------- Диалог подтверждения (вызывается как функция) ----------
 
-type Ask = { title: string; text?: string; ok: string; cancel?: string; danger?: boolean; resolve: (v: boolean) => void };
+type Ask = { title: string; text?: string; ok: string; cancel?: string; danger?: boolean; resolve: (v: boolean | null) => void };
+const queue: Ask[] = [];
 let current: Ask | null = null;
 const askListeners = new Set<() => void>();
 const emit = () => askListeners.forEach((l) => l());
+const showNext = () => { current = queue.shift() ?? null; emit(); };
+const dialogOpen = () => current !== null;
 
-export function ask(opts: Omit<Ask, 'resolve'>): Promise<boolean> {
-  return new Promise((resolve) => { current = { ...opts, resolve }; emit(); });
+/**
+ * Окно подтверждения. Возвращает true — основная кнопка, false — вторая кнопка,
+ * null — окно закрыли (Esc или тап мимо). Окна идут по очереди: новое не затирает открытое.
+ */
+export function ask(opts: Omit<Ask, 'resolve'>): Promise<boolean | null> {
+  return new Promise((resolve) => {
+    queue.push({ ...opts, resolve });
+    if (!current) showNext();
+  });
 }
 
 export function DialogHost() {
-  const a = useSyncExternalStore((l) => { askListeners.add(l); return () => askListeners.delete(l); }, () => current);
+  const a = useSyncExternalStore((l) => { askListeners.add(l); return () => { askListeners.delete(l); }; }, () => current);
+  useEffect(() => {
+    if (!a) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      a.resolve(null);
+      showNext();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [a]);
   if (!a) return null;
-  const close = (v: boolean) => { a.resolve(v); current = null; emit(); };
+  const close = (v: boolean | null) => { a.resolve(v); showNext(); };
   return (
-    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && close(false)}>
-      <div className="dialog" role="alertdialog" aria-modal="true">
-        <h2>{a.title}</h2>
+    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && close(null)}>
+      <div className="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dialog-title">
+        <h2 id="dialog-title">{a.title}</h2>
         {a.text && <p>{a.text}</p>}
         <div className="dialog-actions">
           <button className="btn btn-quiet" onClick={() => close(false)}>{a.cancel ?? 'Отмена'}</button>

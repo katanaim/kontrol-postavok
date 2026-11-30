@@ -63,12 +63,14 @@ export function OrderSheet({ open, onClose, containerId, edit }: { open: boolean
     let remove = false;
     if (plan.remove.length) {
       const doneCount = plan.remove.filter((t) => t.done).length;
-      remove = await ask({
+      const answer = await ask({
         title: 'Убрать задачи из чек-листа?',
         text: `Больше не нужны: ${plan.remove.map((t) => `«${t.title}»`).join(', ')}` +
           (doneCount ? ` (выполнено: ${doneCount})` : '') + '. Их можно будет вернуть из корзины.',
         ok: 'Убрать', cancel: 'Оставить',
       });
+      if (answer === null) return; // окно закрыли — остаёмся в форме, ничего не сохраняем
+      remove = answer;
     }
     updateOrder(edit.id, input, remove);
     onClose();

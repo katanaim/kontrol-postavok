@@ -29,7 +29,7 @@ export type Task = {
   createdAt: number; deletedAt: number | null;
 };
 
-export type Comment = { id: string; targetType: 'container' | 'order' | 'task'; targetId: string; text: string; createdAt: number; editedAt: number | null };
+export type Comment = { id: string; targetType: 'container' | 'order' | 'task'; targetId: string; text: string; createdAt: number; editedAt: number | null; deletedAt?: number | null };
 export type TransportField = 'etd' | 'eta' | 'loadDate' | 'freight' | 'rail';
 export type TransportChange = { id: string; containerId: string; field: TransportField; from: string; to: string; at: number };
 
@@ -367,6 +367,10 @@ export function deleteTask(id: string) {
 }
 
 // ---------- Комментарии ----------
+
+/** Комментарии объекта без удалённых, по времени создания. */
+export const liveComments = (s: State, type: Comment['targetType'], id: string) =>
+  s.comments.filter((c) => c.targetType === type && c.targetId === id && !c.deletedAt).sort((a, b) => a.createdAt - b.createdAt);
 
 export function addComment(targetType: Comment['targetType'], targetId: string, text: string) {
   set((d) => { d.comments.push({ id: uid(), targetType, targetId, text, createdAt: Date.now(), editedAt: null }); });
